@@ -6,6 +6,8 @@ import java.util.regex.Pattern
 import kotlin.random.Random
 
 internal const val MAX_SCRIPT_REPEATS = 20_000
+private const val MAX_DEFINED_GUARDS = 64
+private const val MAX_REPEAT_EXPANSION_PASSES = 32
 
 data class DuckyCommand(
   val type: CommandType,
@@ -222,7 +224,7 @@ class DuckyScriptParser {
     defines.clear()
     definePattern = null
     val commands = mutableListOf<DuckyCommand>()
-    val lines = script.lines()
+    val lines = preprocessSource(script.lines())
     var inRemBlock = false
     var inOsExtension = false
     var stringBlockType: CommandType? = null
@@ -231,8 +233,8 @@ class DuckyScriptParser {
     var remainingRepeats = MAX_SCRIPT_REPEATS
     var lineNumber = 0
 
-    for (raw in lines) {
-      lineNumber++
+    for ((sourceLine, raw) in lines) {
+      lineNumber = sourceLine
       val trimmed = raw.trim()
 
       if (inOsExtension) {
@@ -315,6 +317,10 @@ class DuckyScriptParser {
 
       when (cmd) {
         "REM" -> continue
+        // Compiler and IDE markers are metadata. Payload Studio emits them,
+        // so accept them as no-ops instead of failing the whole payload.
+        "STAGE", "ENDSTAGE", "PREPROCESSORDISABLED", "INJECTPAYLOADLINENUMBER",
+        "DEBUGGERBREAKPOINT", "INJECTBREAKPOINTLINENUMBER", "VERSION" -> continue
         "REMBLOCK" -> {
           inRemBlock = true
           blockStart = lineNumber
@@ -715,6 +721,229 @@ class DuckyScriptParser {
     validateButtonBlocks(commands)
     validateExpressions(commands)
     return commands
+  }
+
+  /**
+   * DuckyScript 3.0 compile-time layer.
+   *
+   * The guards physically include or exclude source lines before parsing, so
+   * excluded text can contain commands this engine does not implement. The
+   * inline `REPEAT <n> <command>` form copies the command text `n` times.
+   * Both passes are block-aware: directives inside REM, REM_BLOCK, EXTENSION
+   * and STRING blocks are literal content, and excluded lines keep their
+   * original line numbers (they are blanked, not removed).
+   */
+  private fun preprocessSource(lines: List<String>): List<Pair<Int, String>> {
+    return expandInlineRepeats(applyDefinedGuards(lines))
+  }
+
+  private fun applyDefinedGuards(lines: List<String>): List<String> {
+    class GuardFrame(val line: Int, val condition: Boolean, var elseSeen: Boolean = false)
+
+    val output = ArrayList<String>(lines.size)
+    val frames = ArrayDeque<GuardFrame>()
+    val guardDefines = HashMap<String, String>()
+    var inRemBlock = false
+    var inExtension = false
+    var stringBlockEnd: String? = null
+
+    fun included(): Boolean = frames.all { if (it.elseSeen) !it.condition else it.condition }
+
+    fun keywordOf(line: String): String =
+      line.trim().takeWhile { !it.isWhitespace() }.uppercase(Locale.US)
+
+    fun restAfterKeyword(line: String): String {
+      val trimmed = line.trim()
+      return trimmed.dropWhile { !it.isWhitespace() }.trim()
+    }
+
+    for ((index, raw) in lines.withIndex()) {
+      val lineNumber = index + 1
+      val trimmed = raw.trim()
+      val keyword = keywordOf(raw)
+
+      if (stringBlockEnd != null) {
+        if (trimmed.equals(stringBlockEnd, ignoreCase = true)) stringBlockEnd = null
+        output.add(if (included()) raw else "")
+        continue
+      }
+      if (inRemBlock) {
+        if (trimmed.equals("END_REM", ignoreCase = true)) inRemBlock = false
+        output.add(if (included()) raw else "")
+        continue
+      }
+      if (inExtension) {
+        if (trimmed.equals("END_EXTENSION", ignoreCase = true)) inExtension = false
+        output.add(if (included()) raw else "")
+        continue
+      }
+      if (keyword == "REM") {
+        output.add(if (included()) raw else "")
+        continue
+      }
+      if (keyword == "REM_BLOCK") {
+        inRemBlock = true
+        output.add(if (included()) raw else "")
+        continue
+      }
+      if (keyword == "EXTENSION") {
+        inExtension = true
+        output.add(if (included()) raw else "")
+        continue
+      }
+      if ((keyword == "STRING" || keyword == "STRINGLN") && restAfterKeyword(raw).isEmpty()) {
+        stringBlockEnd = "END_$keyword"
+        output.add(if (included()) raw else "")
+        continue
+      }
+
+      when (keyword.replace("_", "")) {
+        "IFDEFINEDTRUE", "IFNOTDEFINEDTRUE" -> {
+          require(frames.size < MAX_DEFINED_GUARDS) {
+            "Line $lineNumber: too many nested IF_DEFINED blocks"
+          }
+          val label = restAfterKeyword(raw).trim().removePrefix("#").uppercase(Locale.US)
+          val value = if (label.isEmpty()) null else guardDefines[label]
+          var condition = isTruthyDefine(value)
+          if (keyword.replace("_", "") == "IFNOTDEFINEDTRUE") condition = !condition
+          frames.addLast(GuardFrame(lineNumber, condition))
+          output.add("")
+        }
+
+        "ELSEDEFINED" -> {
+          val top = frames.lastOrNull()
+            ?: throw IllegalArgumentException("Line $lineNumber: ELSE_DEFINED without IF_DEFINED_TRUE")
+          top.elseSeen = !top.elseSeen
+          output.add("")
+        }
+
+        "ENDIFDEFINED" -> {
+          require(frames.isNotEmpty()) {
+            "Line $lineNumber: END_IF_DEFINED without IF_DEFINED_TRUE"
+          }
+          frames.removeLast()
+          output.add("")
+        }
+
+        "DEFINE" -> {
+          if (!included()) {
+            output.add("")
+          } else {
+            defineDeclaration.matchEntire(raw.trimStart())?.let { declaration ->
+              val label = declaration.groupValues[1].removePrefix("#").uppercase(Locale.US)
+              guardDefines[label] = declaration.groupValues[2]
+            }
+            output.add(raw)
+          }
+        }
+
+        else -> output.add(if (included()) raw else "")
+      }
+    }
+
+    val unclosed = frames.lastOrNull()
+    if (unclosed != null) {
+      throw IllegalArgumentException("Line ${unclosed.line}: missing END_IF_DEFINED")
+    }
+    return output
+  }
+
+  private fun isTruthyDefine(value: String?): Boolean {
+    if (value == null) return false
+    val v = value.trim()
+    if (v.equals("TRUE", ignoreCase = true)) return true
+    if (v.equals("FALSE", ignoreCase = true)) return false
+    val numeric = when {
+      v.startsWith("0x", ignoreCase = true) -> v.substring(2).toLongOrNull(16)
+      v.startsWith("-0x", ignoreCase = true) -> v.substring(3).toLongOrNull(16)?.let { -it }
+      else -> v.toLongOrNull()
+    }
+    return numeric != null && numeric != 0L
+  }
+
+  private fun expandInlineRepeats(lines: List<String>): List<Pair<Int, String>> {
+    var current = lines.mapIndexed { index, text -> (index + 1) to text }
+    var remaining = MAX_SCRIPT_REPEATS
+    var passes = 0
+    while (true) {
+      var changed = false
+      val next = ArrayList<Pair<Int, String>>(current.size)
+      var inRemBlock = false
+      var inExtension = false
+      var stringBlockEnd: String? = null
+      for ((lineNumber, raw) in current) {
+        val trimmed = raw.trim()
+        val keyword = trimmed.takeWhile { !it.isWhitespace() }.uppercase(Locale.US)
+        if (stringBlockEnd != null) {
+          if (trimmed.equals(stringBlockEnd, ignoreCase = true)) stringBlockEnd = null
+          next.add(lineNumber to raw)
+          continue
+        }
+        if (inRemBlock) {
+          if (trimmed.equals("END_REM", ignoreCase = true)) inRemBlock = false
+          next.add(lineNumber to raw)
+          continue
+        }
+        if (inExtension) {
+          if (trimmed.equals("END_EXTENSION", ignoreCase = true)) inExtension = false
+          next.add(lineNumber to raw)
+          continue
+        }
+        if (keyword == "REM") {
+          next.add(lineNumber to raw)
+          continue
+        }
+        if (keyword == "REM_BLOCK") {
+          inRemBlock = true
+          next.add(lineNumber to raw)
+          continue
+        }
+        if (keyword == "EXTENSION") {
+          inExtension = true
+          next.add(lineNumber to raw)
+          continue
+        }
+        val rest = trimmed.dropWhile { !it.isWhitespace() }.trimStart()
+        if ((keyword == "STRING" || keyword == "STRINGLN") && rest.isEmpty()) {
+          stringBlockEnd = "END_$keyword"
+          next.add(lineNumber to raw)
+          continue
+        }
+        if (keyword.replace("_", "") == "REPEAT") {
+          val countToken = rest.takeWhile { !it.isWhitespace() }
+          val commandText = rest.drop(countToken.length).trimStart()
+          val count = parseRepeatCountLiteral(countToken)
+          if (count != null && commandText.isNotEmpty()) {
+            require(count in 1..MAX_SCRIPT_REPEATS) {
+              "Line $lineNumber: REPEAT requires a count from 1 to $MAX_SCRIPT_REPEATS"
+            }
+            require(count <= remaining) {
+              "Line $lineNumber: REPEAT exceeds the script limit of $MAX_SCRIPT_REPEATS repetitions"
+            }
+            remaining -= count
+            repeat(count) { next.add(lineNumber to commandText) }
+            changed = true
+            continue
+          }
+        }
+        next.add(lineNumber to raw)
+      }
+      if (!changed) return next
+      passes++
+      require(passes <= MAX_REPEAT_EXPANSION_PASSES) {
+        "REPEAT nesting exceeds $MAX_REPEAT_EXPANSION_PASSES expansion passes"
+      }
+      current = next
+    }
+  }
+
+  private fun parseRepeatCountLiteral(token: String): Int? {
+    if (token.isEmpty()) return null
+    return if (token.startsWith("0x", ignoreCase = true)) {
+      token.substring(2).toIntOrNull(16)
+    } else {
+      token.toIntOrNull()
+    }
   }
 
   /**

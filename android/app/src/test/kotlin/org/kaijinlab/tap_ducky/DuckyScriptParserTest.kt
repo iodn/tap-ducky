@@ -131,7 +131,7 @@ class DuckyScriptParserTest {
   @Test
   fun rejectsUnknownCommandsInsteadOfTypingTheirLastToken() {
     val parser = DuckyScriptParser()
-    for (script in listOf("STAGE 1", "VERSION 1", "//no-space ENTER", "GLOBE a", "CLICK LEFT")) {
+    for (script in listOf("FOOBAR 1", "//no-space ENTER", "GLOBE a", "CLICK LEFT")) {
       val error = assertThrows(IllegalArgumentException::class.java) { parser.parse(script) }
       assertTrue(script, error.message?.contains("unsupported command") == true)
     }
@@ -241,5 +241,164 @@ class DuckyScriptParserTest {
     assertThrows(IllegalArgumentException::class.java) {
       DuckyScriptParser().parse("//no-space")
     }
+  }
+
+  @Test
+  fun definedGuardsIncludeOnlyTheMatchingBranch() {
+    val script = """
+      DEFINE #FLAG TRUE
+      IF_DEFINED_TRUE #FLAG
+      STRING yes
+      ELSE_DEFINED
+      STRING no
+      END_IF_DEFINED
+      IF_NOT_DEFINED_TRUE #MISSING
+      STRING inverse
+      END_IF_DEFINED
+      IF_DEFINED_TRUE #MISSING
+      STRING absent
+      END_IF_DEFINED
+    """.trimIndent()
+    val commands = DuckyScriptParser().parse(script)
+    assertEquals(listOf("yes", "inverse"), commands.map { it.args.first() })
+  }
+
+  @Test
+  fun definedGuardTruthinessMatchesDuckyScriptRules() {
+    val script = """
+      DEFINE #DEC 2
+      DEFINE #HEX 0x10
+      DEFINE #ZERO 0
+      DEFINE #WORD hello
+      IF_DEFINED_TRUE #DEC
+      STRING dec
+      END_IF_DEFINED
+      IF_DEFINED_TRUE #HEX
+      STRING hex
+      END_IF_DEFINED
+      IF_DEFINED_TRUE #ZERO
+      STRING zero
+      END_IF_DEFINED
+      IF_DEFINED_TRUE #WORD
+      STRING word
+      END_IF_DEFINED
+    """.trimIndent()
+    val commands = DuckyScriptParser().parse(script)
+    assertEquals(listOf("dec", "hex"), commands.map { it.args.first() })
+  }
+
+  @Test
+  fun definedGuardsNestAndHideUnknownCommands() {
+    val script = """
+      DEFINE #OUTER FALSE
+      IF_DEFINED_TRUE #OUTER
+      GLOBE a
+      IF_DEFINED_TRUE #INNER
+      STRING nested
+      END_IF_DEFINED
+      ELSE_DEFINED
+      IF_NOT_DEFINED_TRUE #INNER
+      STRING kept
+      END_IF_DEFINED
+      END_IF_DEFINED
+    """.trimIndent()
+    val commands = DuckyScriptParser().parse(script)
+    assertEquals(listOf("kept"), commands.map { it.args.first() })
+  }
+
+  @Test
+  fun definedGuardDirectivesAreLiteralInsideCommentsAndStrings() {
+    val script = """
+      REM_BLOCK
+      IF_DEFINED_TRUE #X
+      END_REM
+      STRING
+      IF_DEFINED_TRUE #X
+      END_STRING
+      STRINGLN
+      END_IF_DEFINED
+      END_STRINGLN
+    """.trimIndent()
+    val commands = DuckyScriptParser().parse(script)
+    assertEquals(listOf("IF_DEFINED_TRUE #X"), commands[0].args)
+    assertEquals(listOf("END_IF_DEFINED"), commands[1].args)
+  }
+
+  @Test
+  fun definedGuardsExcludeWholeCommentAndStringBlocks() {
+    val script = """
+      DEFINE #OFF FALSE
+      IF_DEFINED_TRUE #OFF
+      REM_BLOCK
+      STRING hidden
+      END_REM
+      STRING
+      hidden text
+      END_STRING
+      END_IF_DEFINED
+      STRING visible
+    """.trimIndent()
+    val commands = DuckyScriptParser().parse(script)
+    assertEquals(listOf("visible"), commands.map { it.args.first() })
+  }
+
+  @Test
+  fun definedGuardErrorsCarryLineNumbers() {
+    val cases = mapOf(
+      "IF_DEFINED_TRUE #X\nSTRING A" to "missing END_IF_DEFINED",
+      "ELSE_DEFINED" to "ELSE_DEFINED without",
+      "END_IF_DEFINED" to "END_IF_DEFINED without",
+    )
+    for ((script, message) in cases) {
+      val error = assertThrows(IllegalArgumentException::class.java) {
+        DuckyScriptParser().parse(script)
+      }
+      assertTrue(script, error.message?.contains(message) == true)
+    }
+  }
+
+  @Test
+  fun inlineRepeatCopiesItsCommandAndNests() {
+    val direct = DuckyScriptParser().parse("REPEAT 3 ENTER")
+    assertEquals(
+      listOf(CommandType.ENTER, CommandType.ENTER, CommandType.ENTER),
+      direct.map { it.type },
+    )
+    assertEquals(listOf(1, 1, 1), direct.map { it.lineNumber })
+
+    val nested = DuckyScriptParser().parse("REPEAT 2 REPEAT 2 STRING hi")
+    assertEquals(List(4) { "hi" }, nested.map { it.args.first() })
+
+    val single = DuckyScriptParser().parse("REPEAT 1 DELAY 10")
+    assertEquals(listOf(CommandType.DELAY), single.map { it.type })
+  }
+
+  @Test
+  fun inlineRepeatIsLiteralInsideStringBlocks() {
+    val commands = DuckyScriptParser().parse("STRING\nREPEAT 3 ENTER\nEND_STRING")
+    assertEquals(listOf("REPEAT 3 ENTER"), commands.single().args)
+  }
+
+  @Test
+  fun inlineRepeatBudgetIsEnforced() {
+    val tooLarge = assertThrows(IllegalArgumentException::class.java) {
+      DuckyScriptParser().parse("REPEAT 20001 ENTER")
+    }
+    assertEquals("Line 1: REPEAT requires a count from 1 to 20000", tooLarge.message)
+
+    val cumulative = assertThrows(IllegalArgumentException::class.java) {
+      DuckyScriptParser().parse("REPEAT 12000 ENTER\nREPEAT 8001 DELAY 1")
+    }
+    assertEquals("Line 2: REPEAT exceeds the script limit of 20000 repetitions", cumulative.message)
+  }
+
+  @Test
+  fun compilerAndIdeMarkersAreAcceptedAsNoOps() {
+    val commands = DuckyScriptParser().parse(
+      "STAGE build\nEND_STAGE\nPREPROCESSOR_DISABLED\n" +
+        "INJECT_PAYLOAD_LINE_NUMBER 12\nDEBUGGER_BREAKPOINT 4\n" +
+        "INJECT_BREAKPOINT_LINE_NUMBER 9\nVERSION 1.2\nSTRING kept",
+    )
+    assertEquals(listOf(DuckyCommand(CommandType.STRING, listOf("kept"), 8)), commands)
   }
 }
