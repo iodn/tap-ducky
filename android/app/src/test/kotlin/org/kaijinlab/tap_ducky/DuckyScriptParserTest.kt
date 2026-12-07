@@ -2,6 +2,7 @@ package org.kaijinlab.tap_ducky
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DuckyScriptParserTest {
@@ -124,6 +125,121 @@ class DuckyScriptParserTest {
       assertThrows(IllegalArgumentException::class.java) {
         parser.parse("STRING sample\nREPEAT $count")
       }
+    }
+  }
+
+  @Test
+  fun rejectsUnknownCommandsInsteadOfTypingTheirLastToken() {
+    val parser = DuckyScriptParser()
+    for (script in listOf("STAGE 1", "VERSION 1", "//no-space ENTER", "GLOBE a", "CLICK LEFT")) {
+      val error = assertThrows(IllegalArgumentException::class.java) { parser.parse(script) }
+      assertTrue(script, error.message?.contains("unsupported command") == true)
+    }
+  }
+
+  @Test
+  fun keepsLegacyKeyCombinations() {
+    val commands = DuckyScriptParser().parse("CTRL ALT DEL\nGUI r\nCTRL-ALT-T\nSHIFT")
+    assertEquals(4, commands.size)
+    assertEquals(
+      listOf(
+        CommandType.MODIFIER_COMBO,
+        CommandType.MODIFIER_COMBO,
+        CommandType.MODIFIER_COMBO,
+        CommandType.MODIFIER_COMBO,
+      ),
+      commands.map { it.type },
+    )
+  }
+
+  @Test
+  fun parsesOneWordElseIf() {
+    val commands = DuckyScriptParser().parse(
+      "IF 1\nSTRING A\nELSE_IF 1\nSTRING B\nELSE\nSTRING C\nEND_IF",
+    )
+    assertEquals(
+      listOf(
+        CommandType.IF,
+        CommandType.STRING,
+        CommandType.ELSE_IF,
+        CommandType.STRING,
+        CommandType.ELSE,
+        CommandType.STRING,
+        CommandType.END_IF,
+      ),
+      commands.map { it.type },
+    )
+  }
+
+  @Test
+  fun parsesCallAndCallFunctionKeywords() {
+    val commands = DuckyScriptParser().parse(
+      "FUNCTION F()\nRETURN 1\nEND_FUNCTION\nCALL F()\nCALL_FUNCTION F\nF()",
+    )
+    val calls = commands.filter { it.type == CommandType.CALL_FUNCTION }
+    assertEquals(listOf("F", "F", "F"), calls.map { it.args.first() })
+  }
+
+  @Test
+  fun rejectsUndeclaredFunctionCalls() {
+    for (script in listOf("MISSING()", "CALL MISSING", "CALL_FUNCTION MISSING()")) {
+      val error = assertThrows(DuckyExpressionSyntaxException::class.java) {
+        DuckyScriptParser().parse(script)
+      }
+      assertTrue(script, error.message?.contains("not declared") == true)
+    }
+  }
+
+  @Test
+  fun rejectsUnbalancedControlFlowBlocks() {
+    val cases = mapOf(
+      "IF 1\nSTRING A" to "missing END_IF",
+      "WHILE 1\nSTRING A" to "missing END_WHILE",
+      "FUNCTION F()\nSTRING A" to "missing END_FUNCTION",
+      "TRY\nSTRING A" to "missing END_TRY",
+      "END_IF" to "unexpected",
+      "IF 1\nELSE\nELSE\nEND_IF" to "ELSE",
+    )
+    for ((script, message) in cases) {
+      val error = assertThrows(IllegalArgumentException::class.java) {
+        DuckyScriptParser().parse(script)
+      }
+      assertTrue(script, error.message?.contains(message) == true)
+    }
+  }
+
+  @Test
+  fun repeatExpansionHandlesButtonBodiesAndErrorsWithoutTarget() {
+    val button = listOf(
+      DuckyCommand(CommandType.BUTTON_DEF, emptyList(), 1),
+      DuckyCommand(CommandType.STRING, listOf("A"), 2),
+      DuckyCommand(CommandType.REPEAT, listOf("2"), 3),
+      DuckyCommand(CommandType.END_BUTTON, emptyList(), 4),
+    )
+    val expanded = expandRepeatCommands(button)
+    assertEquals(5, expanded.size)
+    assertEquals(CommandType.STRING, expanded[1].type)
+    assertEquals(CommandType.STRING, expanded[2].type)
+    assertEquals(CommandType.STRING, expanded[3].type)
+    assertEquals(CommandType.END_BUTTON, expanded[4].type)
+
+    val error = assertThrows(IllegalArgumentException::class.java) {
+      expandRepeatCommands(listOf(DuckyCommand(CommandType.REPEAT, listOf("2"), 1)))
+    }
+    assertEquals(true, error.message?.contains("no previous command") == true)
+  }
+
+  @Test
+  fun optionIsAnAltModifier() {
+    assertEquals(HidSpec.MOD_LEFT_ALT, HidSpec.modifierFor("OPTION"))
+    assertEquals(HidSpec.MOD_LEFT_ALT, HidSpec.modifierFor(" option "))
+  }
+
+  @Test
+  fun lineCommentsRequireASpaceAfterSlashes() {
+    assertEquals(1, DuckyScriptParser().parse("// comment\nSTRING A").size)
+    assertThrows(IllegalArgumentException::class.java) {
+      DuckyScriptParser().parse("//no-space")
     }
   }
 }

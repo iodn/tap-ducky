@@ -142,7 +142,7 @@ object HidSpec {
         return when (label.trim().uppercase(Locale.US)) {
             "CTRL", "CONTROL" -> MOD_LEFT_CTRL
             "SHIFT" -> MOD_LEFT_SHIFT
-            "ALT" -> MOD_LEFT_ALT
+            "ALT", "OPTION" -> MOD_LEFT_ALT
             "GUI", "WINDOWS", "COMMAND", "WIN" -> MOD_LEFT_GUI
             "RCTRL", "RCONTROL" -> MOD_RIGHT_CTRL
             "RSHIFT" -> MOD_RIGHT_SHIFT

@@ -149,6 +149,51 @@ enum class CommandType {
   UNKNOWN
 }
 
+/**
+ * Expand legacy `REPEAT <n>` commands (repeat the previous command) inside a
+ * flat command list. BUTTON_DEF bodies are expanded against their own body so
+ * a REPEAT inside a handler targets the handler's previous command. Function
+ * bodies are passed here separately by the executor/estimator.
+ */
+internal fun expandRepeatCommands(commands: List<DuckyCommand>): List<DuckyCommand> {
+  val result = mutableListOf<DuckyCommand>()
+  var lastAdded: DuckyCommand? = null
+  var i = 0
+  while (i < commands.size) {
+    val cmd = commands[i]
+    if (cmd.type == CommandType.BUTTON_DEF) {
+      result.add(cmd)
+      val body = mutableListOf<DuckyCommand>()
+      i++
+      while (i < commands.size && commands[i].type != CommandType.END_BUTTON) {
+        body.add(commands[i])
+        i++
+      }
+      require(i < commands.size) { "Line ${cmd.lineNumber}: missing END_BUTTON" }
+      result.addAll(expandRepeatCommands(body))
+      result.add(commands[i]) // END_BUTTON
+      i++
+      lastAdded = null
+      continue
+    }
+    when (cmd.type) {
+      CommandType.REPEAT -> {
+        val target = lastAdded
+          ?: throw IllegalArgumentException("Line ${cmd.lineNumber}: REPEAT has no previous command")
+        val count = cmd.args.single().toInt()
+        repeat(count) { result.add(target) }
+      }
+
+      else -> {
+        result.add(cmd)
+        lastAdded = cmd
+      }
+    }
+    i++
+  }
+  return result
+}
+
 class DuckyScriptParser {
   internal var readsButtonPress = false
     private set
@@ -220,6 +265,9 @@ class DuckyScriptParser {
       }
 
       if (trimmed.isEmpty()) continue
+      // Payload Studio / DuckyScript 3.0 line comments require a space after
+      // the slashes; "//text" is not a comment.
+      if (trimmed.length >= 3 && trimmed[0] == '/' && trimmed[1] == '/' && trimmed[2] == ' ') continue
       val sourceKeyword = trimmed.takeWhile { !it.isWhitespace() }
       when (sourceKeyword.uppercase(Locale.US)) {
         "REM" -> continue
@@ -459,6 +507,13 @@ class DuckyScriptParser {
           }
         }
 
+        "ELSEIF" -> {
+          // One-word ELSE_IF is documented and common; the two-word ELSE IF is
+          // handled by the ELSE branch above.
+          val condition = parseCondition(parts, keywordWords = 1, suffix = "THEN", lineNumber = lineNumber)
+          commands.add(DuckyCommand(CommandType.ELSE_IF, listOf(condition), lineNumber))
+        }
+
         "ENDIF" -> commands.add(DuckyCommand(CommandType.END_IF, emptyList(), lineNumber))
 
         "FUNCTION" -> {
@@ -532,7 +587,25 @@ class DuckyScriptParser {
           commands.add(DuckyCommand(CommandType.RANDOM_CHAR, listOf(count.toString()), lineNumber))
         }
 
+        "CALL", "CALLFUNCTION" -> {
+          val rest = line.drop(parts[0].length).trim()
+          require(rest.isNotEmpty()) { "Line $lineNumber: CALL requires a function" }
+          val call = functionCallRegex.matchEntire(rest)
+          if (call != null) {
+            val name = call.groupValues[1]
+            val args = call.groupValues[2].split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            commands.add(DuckyCommand(CommandType.CALL_FUNCTION, listOf(name, *args.toTypedArray()), lineNumber))
+          } else {
+            val name = rest.takeWhile { !it.isWhitespace() }
+            require(name.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
+              "Line $lineNumber: CALL requires a function name"
+            }
+            commands.add(DuckyCommand(CommandType.CALL_FUNCTION, listOf(name), lineNumber))
+          }
+        }
+
         in modifierCommands -> {
+          require(isLegacyKeyCombo(line)) { "Line $lineNumber: invalid key combination '$line'" }
           val upperLine = line.uppercase(Locale.US)
           commands.add(DuckyCommand(CommandType.MODIFIER_COMBO, listOf(upperLine), lineNumber))
         }
@@ -620,8 +693,13 @@ class DuckyScriptParser {
               val args = rawArgs.split(",").map { it.trim() }.filter { it.isNotEmpty() }
               commands.add(DuckyCommand(CommandType.CALL_FUNCTION, listOf(name, *args.toTypedArray()), lineNumber))
             }
+          } else if (isLegacyKeyCombo(line)) {
+            commands.add(DuckyCommand(CommandType.MODIFIER_COMBO, listOf(line.uppercase(Locale.US)), lineNumber))
           } else {
-            commands.add(DuckyCommand(CommandType.UNKNOWN, listOf(line), lineNumber))
+            // Never turn an unsupported command into keystrokes. Before this
+            // change a line such as "STAGE 1" fell through to the combo path
+            // and typed "1"; an explicit error is the safe DS1/DS3 behavior.
+            throw IllegalArgumentException("Line $lineNumber: unsupported command '${parts[0]}'")
           }
         }
       }
@@ -633,9 +711,95 @@ class DuckyScriptParser {
       else -> stringBlockType?.let { "END_${it.name}" }
     }
     require(missingEnd == null) { "Line $blockStart: missing $missingEnd" }
+    validateControlFlow(commands)
     validateButtonBlocks(commands)
     validateExpressions(commands)
     return commands
+  }
+
+  /**
+   * Parse-time validation of IF/WHILE/TRY/FUNCTION/BUTTON_DEF nesting.
+   *
+   * The engine used to silently accept unbalanced blocks: a missing END_IF
+   * dropped the rest of the branch, a missing END_WHILE could hang until the
+   * user cancelled, and stray terminators were ignored. Imported payloads
+   * must fail with a line number instead.
+   */
+  private fun validateControlFlow(commands: List<DuckyCommand>) {
+    data class OpenBlock(val type: CommandType, val line: Int, var elseSeen: Boolean = false)
+    val stack = ArrayDeque<OpenBlock>()
+
+    fun pop(expected: CommandType, line: Int) {
+      val top = stack.lastOrNull()
+      require(top != null && top.type == expected) {
+        "Line $line: unexpected ${expected.name.replace('_', ' ')} terminator"
+      }
+      stack.removeLast()
+    }
+
+    for (command in commands) {
+      when (command.type) {
+        CommandType.IF, CommandType.WHILE, CommandType.TRY,
+        CommandType.FUNCTION, CommandType.BUTTON_DEF ->
+          stack.addLast(OpenBlock(command.type, command.lineNumber))
+
+        CommandType.ELSE_IF, CommandType.ELSE -> {
+          val top = stack.lastOrNull()
+          require(top != null && top.type == CommandType.IF) {
+            "Line ${command.lineNumber}: ${command.type.name.replace('_', ' ')} without IF"
+          }
+          require(!top.elseSeen) {
+            "Line ${command.lineNumber}: ELSE IF or ELSE after ELSE"
+          }
+          if (command.type == CommandType.ELSE) top.elseSeen = true
+        }
+
+        CommandType.CATCH -> {
+          val top = stack.lastOrNull()
+          require(top != null && top.type == CommandType.TRY) {
+            "Line ${command.lineNumber}: CATCH without TRY"
+          }
+        }
+
+        CommandType.END_IF -> pop(CommandType.IF, command.lineNumber)
+        CommandType.END_WHILE -> pop(CommandType.WHILE, command.lineNumber)
+        CommandType.END_TRY -> pop(CommandType.TRY, command.lineNumber)
+        CommandType.END_FUNCTION -> pop(CommandType.FUNCTION, command.lineNumber)
+        CommandType.END_BUTTON -> pop(CommandType.BUTTON_DEF, command.lineNumber)
+
+        else -> Unit
+      }
+    }
+
+    val open = stack.lastOrNull()
+    if (open != null) {
+      val closer = when (open.type) {
+        CommandType.IF -> "END_IF"
+        CommandType.WHILE -> "END_WHILE"
+        CommandType.TRY -> "END_TRY"
+        CommandType.FUNCTION -> "END_FUNCTION"
+        else -> "END_BUTTON"
+      }
+      throw IllegalArgumentException("Line ${open.line}: missing $closer")
+    }
+  }
+
+  /**
+   * A line may be a DuckyScript 1.0/2.0 key combination only if every token is
+   * a modifier or the single target key. Unknown words must never silently
+   * become keystrokes.
+   */
+  private fun isLegacyKeyCombo(line: String): Boolean {
+    val tokens = line.replace('-', ' ').trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    if (tokens.isEmpty()) return false
+    var keys = 0
+    for (token in tokens) {
+      val upper = token.uppercase(Locale.US)
+      if (HidSpec.modifierFor(upper) != null) continue
+      if (HidSpec.keyCodeFor(upper) == null) return false
+      keys++
+    }
+    return keys <= 1
   }
 
   private fun validateButtonBlocks(commands: List<DuckyCommand>) {
@@ -683,6 +847,14 @@ class DuckyScriptParser {
       .map { it.args.first() }
       .toSet()
     for (command in commands) {
+      if (command.type == CommandType.CALL_FUNCTION) {
+        val name = command.args.firstOrNull() ?: ""
+        if (name !in functionNames) {
+          throw DuckyExpressionSyntaxException("Function '$name' is not declared").also {
+            it.lineNumber = command.lineNumber
+          }
+        }
+      }
       val expressions = when (command.type) {
         CommandType.VAR, CommandType.CALL_FUNCTION -> command.args.drop(1)
         CommandType.DELAY, CommandType.DEFAULTDELAY, CommandType.DEFAULT_DELAY,
@@ -971,46 +1143,28 @@ class DuckyScriptExecutor(
   }
 
   private fun preprocessCommands(commands: List<DuckyCommand>): List<DuckyCommand> {
-    val result = mutableListOf<DuckyCommand>()
-    var lastAdded: DuckyCommand? = null
+    val stream = mutableListOf<DuckyCommand>()
     var i = 0
     while (i < commands.size) {
       val cmd = commands[i]
-      when (cmd.type) {
-        CommandType.FUNCTION -> {
-          val funcName = cmd.args.firstOrNull() ?: ""
-          val funcArgs = if (cmd.args.size > 1) cmd.args.drop(1) else emptyList()
-          val funcBody = mutableListOf<DuckyCommand>()
+      if (cmd.type == CommandType.FUNCTION) {
+        val funcName = cmd.args.firstOrNull() ?: ""
+        val funcArgs = if (cmd.args.size > 1) cmd.args.drop(1) else emptyList()
+        val funcBody = mutableListOf<DuckyCommand>()
+        i++
+        while (i < commands.size && commands[i].type != CommandType.END_FUNCTION) {
+          funcBody.add(commands[i])
           i++
-          while (i < commands.size && commands[i].type != CommandType.END_FUNCTION) {
-            funcBody.add(commands[i])
-            i++
-          }
-          functions[funcName] = FunctionDef(funcArgs, funcBody)
         }
-
-        CommandType.BUTTON_DEF, CommandType.END_BUTTON -> {
-          result.add(cmd)
-          lastAdded = null
-        }
-
-        CommandType.REPEAT -> {
-          val last = lastAdded
-          if (last != null) {
-            repeat(cmd.args.single().toInt()) {
-              result.add(last)
-            }
-          }
-        }
-
-        else -> {
-          result.add(cmd)
-          lastAdded = cmd
-        }
+        require(i < commands.size) { "Line ${cmd.lineNumber}: missing END_FUNCTION" }
+        functions[funcName] = FunctionDef(funcArgs, expandRepeatCommands(funcBody))
+        i++ // skip END_FUNCTION
+        continue
       }
+      stream.add(cmd)
       i++
     }
-    return result
+    return expandRepeatCommands(stream)
   }
 
   private fun executeRange(commands: List<DuckyCommand>, start: Int, endExclusive: Int) {
@@ -1925,10 +2079,7 @@ class DuckyScriptExecutor(
 
   private fun callFunction(name: String, argsPassed: List<String>): Int {
     val def = functions[name]
-    if (def == null) {
-      setExitCode(0)
-      return 0
-    }
+      ?: throw IllegalStateException("Function '$name' is not declared")
     callDepth++
     if (callDepth > 64) {
       callDepth--
@@ -2044,7 +2195,16 @@ class DuckyScriptExecutor(
       if (mod != null) modifierMask = modifierMask or mod else targetKey = upper
     }
 
-    if (targetKey == null) return
+    if (targetKey == null) {
+      if (modifierMask != 0) {
+        // A standalone modifier (e.g. "SHIFT" or "GUI") is a tap of the
+        // modifier itself, not a no-op.
+        val held = injectedModifierMask or heldModifierMask
+        manager.writeKeyboardReport(modifierMask or held, heldKeyCodes.toList())
+        manager.writeKeyboardReport(held, heldKeyCodes.toList())
+      }
+      return
+    }
     val keyCode = HidSpec.keyCodeFor(targetKey) ?: return
     val finalMask = modifierMask or injectedModifierMask or heldModifierMask
     manager.writeKeyboardTapWithMods(
@@ -2233,49 +2393,33 @@ internal class DuckyScriptEstimator(
   }
 
   private fun preprocessCommands(commands: List<DuckyCommand>): List<DuckyCommand> {
-    val result = mutableListOf<DuckyCommand>()
-    var lastAdded: DuckyCommand? = null
+    val stream = mutableListOf<DuckyCommand>()
     var i = 0
     while (i < commands.size) {
       chargeWork()
       val cmd = commands[i]
-      when (cmd.type) {
-        CommandType.FUNCTION -> {
-          val funcName = cmd.args.firstOrNull() ?: ""
-          val funcArgs = if (cmd.args.size > 1) cmd.args.drop(1) else emptyList()
-          val funcBody = mutableListOf<DuckyCommand>()
+      if (cmd.type == CommandType.FUNCTION) {
+        val funcName = cmd.args.firstOrNull() ?: ""
+        val funcArgs = if (cmd.args.size > 1) cmd.args.drop(1) else emptyList()
+        val funcBody = mutableListOf<DuckyCommand>()
+        i++
+        while (i < commands.size && commands[i].type != CommandType.END_FUNCTION) {
+          funcBody.add(commands[i])
           i++
-          while (i < commands.size && commands[i].type != CommandType.END_FUNCTION) {
-            funcBody.add(commands[i])
-            i++
-          }
-          functions[funcName] = FunctionDef(funcArgs, funcBody)
         }
-
-        CommandType.BUTTON_DEF, CommandType.END_BUTTON -> {
-          result.add(cmd)
-          lastAdded = null
-        }
-
-        CommandType.REPEAT -> {
-          val last = lastAdded
-          if (last != null) {
-            val count = cmd.args.single().toInt()
-            chargeWork(count)
-            repeat(count) {
-              result.add(last)
-            }
-          }
-        }
-
-        else -> {
-          result.add(cmd)
-          lastAdded = cmd
-        }
+        require(i < commands.size) { "Line ${cmd.lineNumber}: missing END_FUNCTION" }
+        functions[funcName] = FunctionDef(funcArgs, expandRepeatCommands(funcBody))
+        i++ // skip END_FUNCTION
+        continue
       }
+      stream.add(cmd)
       i++
     }
-    return result
+    val expanded = expandRepeatCommands(stream)
+    // Preserve the estimator's old REPEAT work accounting: count the copies
+    // the expansion added, not the original commands.
+    chargeWork((expanded.size - stream.size).coerceAtLeast(0))
+    return expanded
   }
 
   private fun executeRange(commands: List<DuckyCommand>, start: Int, endExclusive: Int) {
@@ -2691,10 +2835,7 @@ internal class DuckyScriptEstimator(
 
   private fun callFunction(name: String, argsPassed: List<String>): Int {
     val def = functions[name]
-    if (def == null) {
-      setExitCode(0)
-      return 0
-    }
+      ?: throw IllegalStateException("Function '$name' is not declared")
     callDepth++
     if (callDepth > 64) {
       callDepth--
@@ -2729,12 +2870,14 @@ internal class DuckyScriptEstimator(
     val parts = normalized.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
     if (parts.isEmpty()) return false
     var targetKey: String? = null
+    var modifierCount = 0
     for (part in parts) {
       val upper = part.uppercase(Locale.US)
       val mod = HidSpec.modifierFor(upper)
-      if (mod == null) targetKey = upper
+      if (mod == null) targetKey = upper else modifierCount++
     }
-    if (targetKey == null) return false
+    // A standalone modifier is a key tap; modifiers plus a key are a combo.
+    if (targetKey == null) return modifierCount > 0
     return HidSpec.keyCodeFor(targetKey) != null
   }
 
