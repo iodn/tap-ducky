@@ -81,6 +81,20 @@ class DuckyScriptVariablesTest {
   }
 
   @Test
+  fun rawHidCommandsShareTheKeyTapEstimate() {
+    val estimator = DuckyScriptEstimator(
+      DuckyScriptVariables({ null }, { null }),
+      { text, delay -> text.length.toLong() * (10 + delay) },
+      { 5 },
+    )
+    assertEquals(5L, estimator.estimate("KEYCODE 0x0204"))
+    assertEquals(5L, estimator.estimate("MEDIA VOLUME_UP"))
+    assertEquals(5L, estimator.estimate("KEY_DOWN 0x04"))
+    assertEquals(5L, estimator.estimate("MOD_KEY_UP 0x02 0x04"))
+    assertEquals(0L, estimator.estimate("MOD_DOWN 0x02"))
+  }
+
+  @Test
   fun stopPayloadEndsTheWholeRunEvenInsideAFunctionAndTryBlock() {
     val estimator = DuckyScriptEstimator(DuckyScriptVariables({ null }, { null }), { _, _ -> 0 }, { 0 })
     val script = """

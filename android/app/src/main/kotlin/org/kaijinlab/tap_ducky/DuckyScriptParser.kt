@@ -33,6 +33,14 @@ enum class CommandType {
   KEY,
   KEYDOWN,
   KEYUP,
+  KEYCODE,
+  RAW_KEY_DOWN,
+  RAW_KEY_UP,
+  RAW_MOD_DOWN,
+  RAW_MOD_UP,
+  RAW_MOD_KEY_DOWN,
+  RAW_MOD_KEY_UP,
+  MEDIA_KEY,
   HOLD,
   RELEASE,
   INJECT_MOD,
@@ -456,12 +464,71 @@ class DuckyScriptParser {
 
         "KEYDOWN" -> {
           val key = parts.drop(1).joinToString(" ")
-          commands.add(DuckyCommand(CommandType.KEYDOWN, listOf(key), lineNumber))
+          if (cmdRaw == "KEY_DOWN" && isNumericOperand(key)) {
+            commands.add(DuckyCommand(CommandType.RAW_KEY_DOWN, listOf(key), lineNumber))
+          } else {
+            commands.add(DuckyCommand(CommandType.KEYDOWN, listOf(key), lineNumber))
+          }
         }
 
         "KEYUP" -> {
           val key = parts.drop(1).joinToString(" ")
-          commands.add(DuckyCommand(CommandType.KEYUP, listOf(key), lineNumber))
+          if (cmdRaw == "KEY_UP" && isNumericOperand(key)) {
+            commands.add(DuckyCommand(CommandType.RAW_KEY_UP, listOf(key), lineNumber))
+          } else {
+            commands.add(DuckyCommand(CommandType.KEYUP, listOf(key), lineNumber))
+          }
+        }
+
+        "KEYCODE", "INJECT" -> {
+          val expression = line.drop(parts[0].length).trim()
+          require(expression.isNotEmpty()) { "Line $lineNumber: ${cmdRaw} requires a key code" }
+          commands.add(DuckyCommand(CommandType.KEYCODE, listOf(expression), lineNumber))
+        }
+
+        "MODDOWN", "MODUP" -> {
+          val expression = line.drop(parts[0].length).trim()
+          require(expression.isNotEmpty()) { "Line $lineNumber: ${cmdRaw} requires a modifier value" }
+          val type = if (cmd == "MODDOWN") CommandType.RAW_MOD_DOWN else CommandType.RAW_MOD_UP
+          commands.add(DuckyCommand(type, listOf(expression), lineNumber))
+        }
+
+        "MODKEYDOWN", "MODKEYUP" -> {
+          val args = parts.drop(1)
+          require(args.size == 2) { "Line $lineNumber: ${cmdRaw} requires a modifier and a usage" }
+          val type = if (cmd == "MODKEYDOWN") CommandType.RAW_MOD_KEY_DOWN else CommandType.RAW_MOD_KEY_UP
+          commands.add(DuckyCommand(type, args, lineNumber))
+        }
+
+        "MEDIA" -> {
+          val name = parts.getOrNull(1)?.uppercase(Locale.US)
+          require(name != null) { "Line $lineNumber: MEDIA requires a key name" }
+          commands.add(DuckyCommand(CommandType.MEDIA_KEY, listOf(name), lineNumber))
+        }
+
+        "LEFTCLICK" -> commands.add(DuckyCommand(CommandType.MOUSE_CLICK, listOf("LEFT", "1"), lineNumber))
+        "RIGHTCLICK" -> commands.add(DuckyCommand(CommandType.MOUSE_CLICK, listOf("RIGHT", "1"), lineNumber))
+        "MIDDLECLICK", "WHEELCLICK" ->
+          commands.add(DuckyCommand(CommandType.MOUSE_CLICK, listOf("MIDDLE", "1"), lineNumber))
+
+        "MOUSEMOVE" -> {
+          val dx = parts.getOrNull(1)?.toIntOrNull()
+          val dy = parts.getOrNull(2)?.toIntOrNull()
+          require(dx != null && dy != null) { "Line $lineNumber: MOUSE_MOVE requires x and y" }
+          commands.add(DuckyCommand(CommandType.MOUSE_MOVE, listOf(dx.toString(), dy.toString(), "1"), lineNumber))
+        }
+
+        "MOUSESCROLL" -> {
+          val delta = parts.getOrNull(1)?.toIntOrNull()
+          require(delta != null) { "Line $lineNumber: MOUSE_SCROLL requires a delta" }
+          val direction = if (delta < 0) "DOWN" else "UP"
+          commands.add(
+            DuckyCommand(
+              CommandType.MOUSE_SCROLL,
+              listOf(direction, kotlin.math.abs(delta).toString()),
+              lineNumber,
+            ),
+          )
         }
 
         "INJECTMOD" -> {
@@ -993,6 +1060,11 @@ class DuckyScriptParser {
     }
   }
 
+  private fun isNumericOperand(value: String): Boolean {
+    val v = value.trim()
+    return v.matches(Regex("0[xX][0-9A-Fa-f]+")) || v.matches(Regex("[0-9]+"))
+  }
+
   /**
    * Parse-time validation of IF/WHILE/TRY/FUNCTION/BUTTON_DEF nesting.
    *
@@ -1135,6 +1207,10 @@ class DuckyScriptParser {
         CommandType.VAR, CommandType.CALL_FUNCTION -> command.args.drop(1)
         CommandType.DELAY, CommandType.DEFAULTDELAY, CommandType.DEFAULT_DELAY,
         CommandType.DEFAULT_STRING_DELAY,
+        CommandType.KEYCODE,
+        CommandType.RAW_KEY_DOWN, CommandType.RAW_KEY_UP,
+        CommandType.RAW_MOD_DOWN, CommandType.RAW_MOD_UP,
+        CommandType.RAW_MOD_KEY_DOWN, CommandType.RAW_MOD_KEY_UP,
         CommandType.INJECT_VAR, CommandType.RETURN,
         CommandType.IF, CommandType.ELSE_IF, CommandType.WHILE -> command.args
         else -> continue
@@ -1841,6 +1917,14 @@ class DuckyScriptExecutor(
       CommandType.RELEASE,
       CommandType.INJECT_MOD,
       CommandType.INJECT_VAR,
+      CommandType.KEYCODE,
+      CommandType.RAW_KEY_DOWN,
+      CommandType.RAW_KEY_UP,
+      CommandType.RAW_MOD_DOWN,
+      CommandType.RAW_MOD_UP,
+      CommandType.RAW_MOD_KEY_DOWN,
+      CommandType.RAW_MOD_KEY_UP,
+      CommandType.MEDIA_KEY,
       CommandType.MOUSE_CLICK,
       CommandType.MOUSE_HOLD,
       CommandType.MOUSE_DRAG,
@@ -2177,6 +2261,81 @@ class DuckyScriptExecutor(
       CommandType.INJECT_VAR -> {
         val stroke = decodeDuckyKeyStroke(evaluate(cmd.args.first()))
         sendKeyWithInjectedMods(stroke.keyCode, stroke.modifiers)
+        setExitCode(0)
+      }
+
+      CommandType.KEYCODE -> {
+        val packed = evaluate(cmd.args.first()) and 0xFFFF
+        val mods = (packed ushr 8) and 0xFF
+        val usage = packed and 0xFF
+        val held = injectedModifierMask or heldModifierMask
+        if (usage == 0) {
+          manager.writeKeyboardReport(mods or held, heldKeyCodes.toList())
+          manager.writeKeyboardReport(held, heldKeyCodes.toList())
+        } else {
+          manager.writeKeyboardTapWithMods(
+            mods or held,
+            usage,
+            heldModifiers = held,
+            extraKeys = heldKeyCodes.toList(),
+          )
+        }
+        setExitCode(0)
+      }
+
+      CommandType.RAW_KEY_DOWN -> {
+        val usage = evaluate(cmd.args.first()) and 0xFF
+        if (usage != 0) {
+          heldKeyCodes.add(usage)
+          manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        }
+        setExitCode(0)
+      }
+
+      CommandType.RAW_KEY_UP -> {
+        val usage = evaluate(cmd.args.first()) and 0xFF
+        if (usage != 0 && heldKeyCodes.remove(usage)) {
+          manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        }
+        setExitCode(0)
+      }
+
+      CommandType.RAW_MOD_DOWN -> {
+        heldModifierMask = heldModifierMask or (evaluate(cmd.args.first()) and 0xFF)
+        manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        setExitCode(0)
+      }
+
+      CommandType.RAW_MOD_UP -> {
+        heldModifierMask = heldModifierMask and (evaluate(cmd.args.first()) and 0xFF).inv()
+        manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        setExitCode(0)
+      }
+
+      CommandType.RAW_MOD_KEY_DOWN -> {
+        val mods = evaluate(cmd.args.getOrNull(0) ?: "0") and 0xFF
+        val usage = evaluate(cmd.args.getOrNull(1) ?: "0") and 0xFF
+        heldModifierMask = heldModifierMask or mods
+        manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        if (usage != 0) {
+          heldKeyCodes.add(usage)
+          manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        }
+        setExitCode(0)
+      }
+
+      CommandType.RAW_MOD_KEY_UP -> {
+        val mods = evaluate(cmd.args.getOrNull(0) ?: "0") and 0xFF
+        val usage = evaluate(cmd.args.getOrNull(1) ?: "0") and 0xFF
+        if (usage != 0) heldKeyCodes.remove(usage)
+        manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        heldModifierMask = heldModifierMask and mods.inv()
+        manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        setExitCode(0)
+      }
+
+      CommandType.MEDIA_KEY -> {
+        managerSendMediaKey(cmd.args.firstOrNull() ?: "")
         setExitCode(0)
       }
 
@@ -2597,7 +2756,7 @@ class DuckyScriptExecutor(
   }
 
   private fun mouseScroll(direction: String, count: Int) {
-    val times = count.coerceAtLeast(1)
+    val times = count.coerceAtLeast(0)
     val wheel = if (direction.equals("DOWN", ignoreCase = true)) -1 else 1
     repeat(times) { sendMouseReport(heldMouseButtonsMask, 0, 0, wheel) }
   }
@@ -2995,6 +3154,21 @@ internal class DuckyScriptEstimator(
       CommandType.INJECT_VAR -> {
         decodeDuckyKeyStroke(evaluate(cmd.args.first()))
         elapsedMs += estimateKeyTapDuration()
+        setExitCode(0)
+      }
+
+      CommandType.KEYCODE,
+      CommandType.RAW_KEY_DOWN,
+      CommandType.RAW_KEY_UP,
+      CommandType.RAW_MOD_KEY_DOWN,
+      CommandType.RAW_MOD_KEY_UP,
+      CommandType.MEDIA_KEY -> {
+        elapsedMs += estimateKeyTapDuration()
+        setExitCode(0)
+      }
+
+      CommandType.RAW_MOD_DOWN,
+      CommandType.RAW_MOD_UP -> {
         setExitCode(0)
       }
 

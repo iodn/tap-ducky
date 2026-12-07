@@ -1078,6 +1078,7 @@ class GadgetManager(
   }
 
   private fun mediaUsage(code: String): Int? = when (code.uppercase(Locale.US)) {
+    // TapDucky media aliases.
     "PLAYPAUSE", "MEDIA_PLAYPAUSE" -> 0xCD
     "STOP", "MEDIA_STOP" -> 0xB7
     "PREVIOUSSONG", "MEDIA_PREV" -> 0xB6
@@ -1085,6 +1086,28 @@ class GadgetManager(
     "VOLUMEUP", "MEDIA_VOLUMEUP" -> 0xE9
     "VOLUMEDOWN", "MEDIA_VOLUMEDOWN" -> 0xEA
     "MUTE", "MEDIA_MUTE" -> 0xE2
+    // DuckyScript 3.0 MEDIA names (HID consumer page).
+    "POWER" -> 0x30
+    "REBOOT" -> 0x31
+    "SLEEP" -> 0x32
+    "LOGOFF" -> 0x19C
+    "EXIT" -> 0x204
+    "HOME" -> 0x223
+    "BACK" -> 0x224
+    "FORWARD" -> 0x225
+    "REFRESH" -> 0x227
+    "SNAPSHOT" -> 0x65
+    "PLAY" -> 0xB0
+    "PAUSE" -> 0xB1
+    "PLAY_PAUSE" -> 0xCD
+    "NEXT_TRACK" -> 0xB5
+    "PREV_TRACK" -> 0xB6
+    "EJECT" -> 0xB8
+    "VOLUME_UP" -> 0xE9
+    "VOLUME_DOWN" -> 0xEA
+    "FN" -> 0x29D
+    "BRIGHT_UP" -> 0x6F
+    "BRIGHT_DOWN" -> 0x70
     else -> null
   }
 

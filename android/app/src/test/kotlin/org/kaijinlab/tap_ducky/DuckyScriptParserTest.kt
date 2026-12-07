@@ -436,4 +436,42 @@ class DuckyScriptParserTest {
     assertEquals(listOf("20"), commands[0].args)
     assertEquals(listOf("5"), commands[1].args)
   }
+
+  @Test
+  fun parsesRawHidAndMediaCommands() {
+    val commands = DuckyScriptParser().parse(
+      "KEYCODE 0x0204\nINJECT 0x04\nKEY_DOWN 0x04\nKEY_UP 4\n" +
+        "MOD_DOWN 0x02\nMOD_UP 0x02\nMOD_KEY_DOWN 0x02 0x04\nMOD_KEY_UP 0x02 0x04\n" +
+        "MEDIA VOLUME_UP\nLEFTCLICK\nRIGHT_CLICK\nMIDDLECLICK\nWHEEL_CLICK\n" +
+        "MOUSEMOVE 10 -5\nMOUSESCROLL -3",
+    )
+    assertEquals(
+      listOf(
+        CommandType.KEYCODE,
+        CommandType.KEYCODE,
+        CommandType.RAW_KEY_DOWN,
+        CommandType.RAW_KEY_UP,
+        CommandType.RAW_MOD_DOWN,
+        CommandType.RAW_MOD_UP,
+        CommandType.RAW_MOD_KEY_DOWN,
+        CommandType.RAW_MOD_KEY_UP,
+        CommandType.MEDIA_KEY,
+        CommandType.MOUSE_CLICK,
+        CommandType.MOUSE_CLICK,
+        CommandType.MOUSE_CLICK,
+        CommandType.MOUSE_CLICK,
+        CommandType.MOUSE_MOVE,
+        CommandType.MOUSE_SCROLL,
+      ),
+      commands.map { it.type },
+    )
+    assertEquals(listOf("0x0204"), commands[0].args)
+    assertEquals(listOf("4"), commands[3].args)
+    assertEquals(listOf("0x02", "0x04"), commands[6].args)
+    assertEquals(listOf("VOLUME_UP"), commands[8].args)
+    assertEquals(listOf("LEFT", "1"), commands[9].args)
+    assertEquals(listOf("10", "-5", "1"), commands[13].args)
+    assertEquals(listOf("DOWN", "3"), commands[14].args)
+    assertEquals(CommandType.KEYDOWN, DuckyScriptParser().parse("KEYDOWN ENTER").single().type)
+  }
 }
