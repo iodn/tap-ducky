@@ -22,6 +22,7 @@ enum class CommandType {
   STRING,
   STRINGLN,
   STRING_DELAY,
+  DEFAULT_STRING_DELAY,
   STRING_BLOCK_START,
   STRING_BLOCK_END,
   STRINGLN_BLOCK_START,
@@ -196,6 +197,35 @@ internal fun expandRepeatCommands(commands: List<DuckyCommand>): List<DuckyComma
   return result
 }
 
+private val EMBEDDED_STRING_LANGUAGES = setOf(
+  "POWERSHELL",
+  "BASH",
+  "BATCH",
+  "JAVASCRIPT",
+  "PYTHON",
+  "RUBY",
+  "HTML",
+)
+
+/**
+ * DuckyScript 3.0 embedded-language string containers are pure aliases of
+ * STRING/STRINGLN; the language name only documents the pasted text. The
+ * keyword is the raw first token (underscores preserved).
+ */
+internal fun embeddedStringType(keyword: String): CommandType? {
+  val k = keyword.uppercase(Locale.US)
+  if (k == "STRING") return CommandType.STRING
+  if (k == "STRINGLN") return CommandType.STRINGLN
+  val separator = k.indexOf('_')
+  if (separator <= 0) return null
+  if (k.substring(separator + 1) !in EMBEDDED_STRING_LANGUAGES) return null
+  return when (k.substring(0, separator)) {
+    "STRING" -> CommandType.STRING
+    "STRINGLN" -> CommandType.STRINGLN
+    else -> null
+  }
+}
+
 class DuckyScriptParser {
   internal var readsButtonPress = false
     private set
@@ -315,6 +345,18 @@ class DuckyScriptParser {
       val cmdRaw = parts[0].uppercase(Locale.US)
       val cmd = cmdRaw.replace("_", "")
 
+      val embeddedType = embeddedStringType(cmdRaw)
+      if (embeddedType != null) {
+        val text = expanded.drop(parts[0].length + 1)
+        if (text.isBlank()) {
+          stringBlockType = embeddedType
+          blockStart = lineNumber
+        } else {
+          commands.add(DuckyCommand(embeddedType, listOf(text), lineNumber))
+        }
+        continue
+      }
+
       when (cmd) {
         "REM" -> continue
         // Compiler and IDE markers are metadata. Payload Studio emits them,
@@ -370,22 +412,25 @@ class DuckyScriptParser {
           commands.add(DuckyCommand(type, emptyList(), lineNumber))
         }
 
-        "STRING", "STRINGLN" -> {
-          val type = if (cmd == "STRING") CommandType.STRING else CommandType.STRINGLN
-          val text = expanded.drop(parts[0].length + 1)
-          if (text.isBlank()) {
-            stringBlockType = type
-            blockStart = lineNumber
-          } else {
-            commands.add(DuckyCommand(type, listOf(text), lineNumber))
-          }
-        }
-
         "STRINGDELAY" -> {
           val delayMs = parts.getOrNull(1)?.toIntOrNull() ?: 0
           val text = expanded.drop(parts[0].length).trimStart()
             .drop(parts.getOrNull(1).orEmpty().length + 1)
-          commands.add(DuckyCommand(CommandType.STRING_DELAY, listOf(delayMs.toString(), text), lineNumber))
+          if (text.isEmpty()) {
+            // Bare STRING_DELAY sets the one-shot per-character delay for the
+            // next STRING/STRINGLN. With inline text it types immediately.
+            commands.add(DuckyCommand(CommandType.STRING_DELAY, listOf(delayMs.toString()), lineNumber))
+          } else {
+            commands.add(DuckyCommand(CommandType.STRING_DELAY, listOf(delayMs.toString(), text), lineNumber))
+          }
+        }
+
+        "DEFAULTSTRINGDELAY" -> {
+          val expression = line.drop(parts[0].length).trim()
+          if (expression.isEmpty()) {
+            variableSyntaxError(lineNumber, "DEFAULT_STRING_DELAY requires a time expression")
+          }
+          commands.add(DuckyCommand(CommandType.DEFAULT_STRING_DELAY, listOf(expression), lineNumber))
         }
 
         "DELAY" -> {
@@ -791,8 +836,9 @@ class DuckyScriptParser {
         output.add(if (included()) raw else "")
         continue
       }
-      if ((keyword == "STRING" || keyword == "STRINGLN") && restAfterKeyword(raw).isEmpty()) {
-        stringBlockEnd = "END_$keyword"
+      val blockType = embeddedStringType(keyword)
+      if (blockType != null && restAfterKeyword(raw).isEmpty()) {
+        stringBlockEnd = "END_${blockType.name}"
         output.add(if (included()) raw else "")
         continue
       }
@@ -904,8 +950,9 @@ class DuckyScriptParser {
           continue
         }
         val rest = trimmed.dropWhile { !it.isWhitespace() }.trimStart()
-        if ((keyword == "STRING" || keyword == "STRINGLN") && rest.isEmpty()) {
-          stringBlockEnd = "END_$keyword"
+        val blockType = embeddedStringType(keyword)
+        if (blockType != null && rest.isEmpty()) {
+          stringBlockEnd = "END_${blockType.name}"
           next.add(lineNumber to raw)
           continue
         }
@@ -1087,6 +1134,7 @@ class DuckyScriptParser {
       val expressions = when (command.type) {
         CommandType.VAR, CommandType.CALL_FUNCTION -> command.args.drop(1)
         CommandType.DELAY, CommandType.DEFAULTDELAY, CommandType.DEFAULT_DELAY,
+        CommandType.DEFAULT_STRING_DELAY,
         CommandType.INJECT_VAR, CommandType.RETURN,
         CommandType.IF, CommandType.ELSE_IF, CommandType.WHILE -> command.args
         else -> continue
@@ -1221,6 +1269,8 @@ class DuckyScriptExecutor(
 ) {
   private val cancelPollMs = 100L
   private var defaultDelay = 0
+  private var defaultStringDelay = 0
+  private var pendingStringDelay: Int? = null
   private val globalVariables = mutableMapOf<String, Int>()
   private val localScopes = ArrayDeque<MutableMap<String, Int>>()
   private val functions = mutableMapOf<String, FunctionDef>()
@@ -1229,6 +1279,12 @@ class DuckyScriptExecutor(
   private var heldModifierMask = 0
 
   private fun activeModifierMask(): Int = injectedModifierMask or heldModifierMask
+
+  private fun consumeStringDelay(): Int {
+    val delay = pendingStringDelay ?: defaultStringDelay
+    pendingStringDelay = null
+    return delay
+  }
   private var heldMouseButtonsMask = 0
   private var callDepth = 0
   private val internalVariables = DuckyScriptVariables(manager::readScriptUsbVariable, manager::scriptKeyStroke)
@@ -1271,6 +1327,8 @@ class DuckyScriptExecutor(
     val parser = DuckyScriptParser()
     val commands = parser.parse(script)
     defaultDelay = 0
+    defaultStringDelay = 0
+    pendingStringDelay = null
 
     val processed = preprocessCommands(commands)
     totalSteps = processed.count { isExecutable(it.type) }.coerceAtLeast(1)
@@ -1641,9 +1699,14 @@ class DuckyScriptExecutor(
       }
       CommandType.STRING_DELAY -> {
         val d = timing.scaleMs(cmd.args.getOrNull(0)?.toIntOrNull() ?: 0, reportClamp = false)
-        val t = cmd.args.getOrNull(1) ?: ""
-        "STRING_DELAY ${d}ms per char (${t.length} chars)"
+        val t = cmd.args.getOrNull(1)
+        if (t == null) {
+          "STRING_DELAY ${d}ms per char (one shot)"
+        } else {
+          "STRING_DELAY ${d}ms per char (${t.length} chars)"
+        }
       }
+      CommandType.DEFAULT_STRING_DELAY -> "DEFAULT_STRING_DELAY ${cmd.args.firstOrNull() ?: "0"}ms per char"
       CommandType.DEFAULTDELAY,
       CommandType.DEFAULT_DELAY -> "DEFAULT_DELAY ${timing.scaleMs(defaultDelay, reportClamp = false)}ms"
       CommandType.MODIFIER_COMBO -> "COMBO ${cmd.args.getOrNull(0) ?: ""}".trim()
@@ -1676,7 +1739,8 @@ class DuckyScriptExecutor(
       CommandType.CATCH,
       CommandType.END_TRY,
       CommandType.DEFAULTDELAY,
-      CommandType.DEFAULT_DELAY -> false
+      CommandType.DEFAULT_DELAY,
+      CommandType.DEFAULT_STRING_DELAY -> false
       else -> true
     }
   }
@@ -1952,13 +2016,15 @@ class DuckyScriptExecutor(
     when (cmd.type) {
       CommandType.STRING -> {
         val text = cmd.args.getOrNull(0) ?: ""
-        if (text.isNotEmpty()) manager.typeString(text, 0, activeModifierMask(), extraKeys = heldKeyCodes.toList(), shouldCancel = shouldCancel)
+        val delay = consumeStringDelay()
+        if (text.isNotEmpty()) manager.typeString(text, delay, activeModifierMask(), extraKeys = heldKeyCodes.toList(), shouldCancel = shouldCancel)
         setExitCode(0)
       }
 
       CommandType.STRINGLN -> {
         val text = cmd.args.getOrNull(0) ?: ""
-        manager.typeString(text, 0, activeModifierMask(), extraKeys = heldKeyCodes.toList(), shouldCancel = shouldCancel)
+        val delay = consumeStringDelay()
+        manager.typeString(text, delay, activeModifierMask(), extraKeys = heldKeyCodes.toList(), shouldCancel = shouldCancel)
         throwIfCancelled()
         sendKeyWithInjectedMods("ENTER")
         setExitCode(0)
@@ -1967,8 +2033,17 @@ class DuckyScriptExecutor(
       CommandType.STRING_DELAY -> {
         val delayMs = cmd.args.getOrNull(0)?.toIntOrNull() ?: 0
         val adjustedDelayMs = timing.scaleMs(delayMs)
-        val text = cmd.args.getOrNull(1) ?: ""
-        manager.typeString(text, adjustedDelayMs, activeModifierMask(), extraKeys = heldKeyCodes.toList(), shouldCancel = shouldCancel)
+        val text = cmd.args.getOrNull(1)
+        if (text == null) {
+          pendingStringDelay = adjustedDelayMs
+        } else {
+          manager.typeString(text, adjustedDelayMs, activeModifierMask(), extraKeys = heldKeyCodes.toList(), shouldCancel = shouldCancel)
+        }
+        setExitCode(0)
+      }
+
+      CommandType.DEFAULT_STRING_DELAY -> {
+        defaultStringDelay = timing.scaleMs(evaluate(cmd.args.first()))
         setExitCode(0)
       }
 
@@ -2579,6 +2654,8 @@ internal class DuckyScriptEstimator(
   onDelayClamp: (String) -> Unit = {},
 ) {
   private var defaultDelay = 0
+  private var defaultStringDelay = 0
+  private var pendingStringDelay: Int? = null
   private val globalVariables = mutableMapOf<String, Int>()
   private val localScopes = ArrayDeque<MutableMap<String, Int>>()
   private val functions = mutableMapOf<String, FunctionDef>()
@@ -2598,11 +2675,19 @@ internal class DuckyScriptEstimator(
     remainingWork -= count
   }
 
+  private fun consumeStringDelay(): Int {
+    val delay = pendingStringDelay ?: defaultStringDelay
+    pendingStringDelay = null
+    return delay
+  }
+
   fun estimate(script: String): Long {
     if (!globalVariables.containsKey("$?")) globalVariables["$?"] = 0
     val parser = DuckyScriptParser()
     val commands = parser.parse(script)
     defaultDelay = 0
+    defaultStringDelay = 0
+    pendingStringDelay = null
     elapsedMs = 0
     remainingWork = 20_000
 
@@ -2838,13 +2923,13 @@ internal class DuckyScriptEstimator(
     when (cmd.type) {
       CommandType.STRING -> {
         val text = cmd.args.getOrNull(0) ?: ""
-        elapsedMs += estimateTextDuration(text, 0)
+        elapsedMs += estimateTextDuration(text, consumeStringDelay())
         setExitCode(0)
       }
 
       CommandType.STRINGLN -> {
         val text = cmd.args.getOrNull(0) ?: ""
-        elapsedMs += estimateTextDuration(text, 0)
+        elapsedMs += estimateTextDuration(text, consumeStringDelay())
         elapsedMs += estimateKeyTapDuration()
         setExitCode(0)
       }
@@ -2852,8 +2937,17 @@ internal class DuckyScriptEstimator(
       CommandType.STRING_DELAY -> {
         val delayMs = cmd.args.getOrNull(0)?.toIntOrNull() ?: 0
         val adjustedDelayMs = timing.scaleMs(delayMs)
-        val text = cmd.args.getOrNull(1) ?: ""
-        elapsedMs += estimateTextDuration(text, adjustedDelayMs)
+        val text = cmd.args.getOrNull(1)
+        if (text == null) {
+          pendingStringDelay = adjustedDelayMs
+        } else {
+          elapsedMs += estimateTextDuration(text, adjustedDelayMs)
+        }
+        setExitCode(0)
+      }
+
+      CommandType.DEFAULT_STRING_DELAY -> {
+        defaultStringDelay = timing.scaleMs(evaluate(cmd.args.first()))
         setExitCode(0)
       }
 

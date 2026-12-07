@@ -64,6 +64,23 @@ class DuckyScriptVariablesTest {
   }
 
   @Test
+  fun stringDelayFamilyControlsPerCharacterTiming() {
+    val textDuration = { text: String, delay: Int -> text.length.toLong() * (10 + delay) }
+    val estimator = DuckyScriptEstimator(
+      DuckyScriptVariables({ null }, { null }),
+      textDuration,
+      { 5 },
+    )
+    assertEquals(20L, estimator.estimate("STRING ab"))
+    assertEquals(40L, estimator.estimate("DEFAULT_STRING_DELAY 10\nSTRING ab"))
+    assertEquals(40L, estimator.estimate("STRING_DELAY 10\nSTRING ab"))
+    assertEquals(60L, estimator.estimate("STRING_DELAY 10\nSTRING ab\nSTRING cd"))
+    assertEquals(40L, estimator.estimate("STRING_DELAY 10 xy"))
+    assertEquals(60L, estimator.estimate("DEFAULT_STRING_DELAY 10\nSTRING_DELAY 0\nSTRING ab\nSTRING cd"))
+    assertEquals(45L, estimator.estimate("DEFAULT_STRING_DELAY 10\nSTRINGLN ab"))
+  }
+
+  @Test
   fun stopPayloadEndsTheWholeRunEvenInsideAFunctionAndTryBlock() {
     val estimator = DuckyScriptEstimator(DuckyScriptVariables({ null }, { null }), { _, _ -> 0 }, { 0 })
     val script = """

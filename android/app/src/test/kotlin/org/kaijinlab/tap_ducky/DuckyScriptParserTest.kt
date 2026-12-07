@@ -401,4 +401,39 @@ class DuckyScriptParserTest {
     )
     assertEquals(listOf(DuckyCommand(CommandType.STRING, listOf("kept"), 8)), commands)
   }
+
+  @Test
+  fun embeddedLanguageStringBlocksAndAliases() {
+    val script = "STRINGLN_PYTHON\nprint(\"hi\")\nEND_STRINGLN\n" +
+      "STRING_BASH\necho hi\nEND_STRING\n" +
+      "STRINGLN_HTML\n<b>x</b>\nEND_STRINGLN\n" +
+      "STRING_POWERSHELL Write-Host hi"
+    val commands = DuckyScriptParser().parse(script)
+    assertEquals(
+      listOf(
+        CommandType.STRINGLN,
+        CommandType.STRING,
+        CommandType.STRINGLN,
+        CommandType.STRING,
+      ),
+      commands.map { it.type },
+    )
+    assertEquals("print(\"hi\")", commands[0].args.single())
+    assertEquals("echo hi", commands[1].args.single())
+    assertEquals("<b>x</b>", commands[2].args.single())
+    assertEquals("Write-Host hi", commands[3].args.single())
+  }
+
+  @Test
+  fun bareStringDelayParsesAsAOneShot() {
+    val commands = DuckyScriptParser().parse(
+      "STRING_DELAY 20\nDEFAULT_STRING_DELAY 5\nSTRINGLN x",
+    )
+    assertEquals(
+      listOf(CommandType.STRING_DELAY, CommandType.DEFAULT_STRING_DELAY, CommandType.STRINGLN),
+      commands.map { it.type },
+    )
+    assertEquals(listOf("20"), commands[0].args)
+    assertEquals(listOf("5"), commands[1].args)
+  }
 }
