@@ -310,10 +310,12 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
     (
       syntax:
           r'$_RANDOM_ASCII_LOWER_LETTER, $_RANDOM_ASCII_UPPER_LETTER, '
-          r'$_RANDOM_ASCII_LETTER, $_RANDOM_ASCII_NUMBER',
+          r'$_RANDOM_ASCII_LETTER, $_RANDOM_ASCII_NUMBER, '
+          r'$_RANDOM_ASCII_SPECIAL, $_RANDOM_ASCII_CHAR',
       description:
           'Read-only random ASCII codes for lowercase, uppercase, mixed '
-          'letters, or digits respectively. These are not packed keyboard codes.',
+          'letters, digits, the ten specials, or the full printable set '
+          'respectively. These are not packed keyboard codes.',
     ),
     (
       syntax:
@@ -392,10 +394,26 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
     ),
     (
       syntax:
-          'EXTENSION OS_DETECTION ... END_EXTENSION / EXTENSION OS_DETECT ... END_EXTENSION',
+          'EXTENSION <name> ... END_EXTENSION',
       description:
-          'Recognize an imported OS-detection wrapper and skip its entire '
-          'body. Other extension names are rejected. Use the exact marker spelling.',
+          'Accept any extension container and skip its entire body. OS '
+          'detection stays native through DETECT_OS() and the OS variable.',
+    ),
+    (
+      syntax: r'$_CAPSLOCK_ON, $_NUMLOCK_ON, $_SCROLLLOCK_ON',
+      description:
+          'Read-only host lock state parsed from the latest keyboard LED '
+          'report. SAVE_HOST_KEYBOARD_LOCK_STATE snapshots the current state '
+          'and RESTORE_HOST_KEYBOARD_LOCK_STATE toggles only the locks that '
+          'differ.',
+    ),
+    (
+      syntax:
+          r'$_SAVED_CAPSLOCK_ON, $_SAVED_NUMLOCK_ON, $_SAVED_SCROLLLOCK_ON, '
+          r'$_RECEIVED_HOST_LOCK_LED_REPLY',
+      description:
+          'Read-only saved lock snapshot and the latch that reports whether '
+          'a host LED reply has been received since the last save.',
     ),
     (
       syntax: r'$_CURRENT_VID, $_CURRENT_PID, $_CURRENT_ATTACKMODE',
@@ -430,24 +448,12 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
     ),
     (
       syntax:
-          r'$_CAPSLOCK_ON, $_NUMLOCK_ON, $_SCROLLLOCK_ON, $_SAVED_CAPSLOCK_ON, '
-          r'$_SAVED_NUMLOCK_ON, $_SAVED_SCROLLLOCK_ON, $_RECEIVED_HOST_LOCK_LED_REPLY',
-      description:
-          'Unavailable host lock state and reply variables. Neither reads nor writes are supported.',
-    ),
-    (
-      syntax:
           r'$_JITTER_ENABLED, $_JITTER_MAX, $_STORAGE_ACTIVITY_TIMEOUT, '
           r'$_EXFIL_MODE_ENABLED, $_HOST_CONFIGURATION_REQUEST_COUNT, '
           r'$_PAYLOAD_PARSE_SPEED, $_STORAGE_ACTIVE',
       description:
           'Unavailable hardware timing, storage, and USB counters or flags. '
           'Neither reads nor writes are supported.',
-    ),
-    (
-      syntax: r'$_RANDOM_ASCII_SPECIAL, $_RANDOM_ASCII_CHAR',
-      description:
-          'Unavailable random ASCII variables. Neither reads nor writes are supported.',
     ),
   ],
   'Payload Parameters and Examples': [

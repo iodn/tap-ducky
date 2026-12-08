@@ -88,8 +88,12 @@ List<_Token> _tokenize(String source) {
     if (command == 'REM_BLOCK') {
       end = 'END_REM';
       tokens.add((rest, _Kind.comment));
-    } else if (command == 'STRING' || command == 'STRINGLN') {
-      if (rest.trim().isEmpty) end = 'END_$command';
+    } else if (command == 'EXTENSION') {
+      end = 'END_EXTENSION';
+      tokens.add((rest, _Kind.comment));
+    } else if (DuckyScriptValidator.stringContainerFor(command) != null) {
+      final container = DuckyScriptValidator.stringContainerFor(command)!;
+      if (rest.trim().isEmpty) end = 'END_$container';
       tokens.addAll(
         _segments(
           rest,

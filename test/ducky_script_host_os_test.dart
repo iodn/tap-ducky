@@ -11,14 +11,14 @@ DEFAULT_DELAY 30
 DELAY 100
 BUTTON_DEF
   DEFAULT_DELAY 900
-  VAR $lock = $_CAPSLOCK_ON
+  VAR $lock = $_JITTER_MAX
   DELAY 800
 END_BUTTON
 DELAY 20
 ''');
     expect(result.totalDelayMs, baseline.totalDelayMs);
     expect(result.estimatedDurationMs, baseline.estimatedDurationMs);
-    expect(result.issues.single.message, contains(r'$_CAPSLOCK_ON'));
+    expect(result.issues.single.message, contains(r'$_JITTER_MAX'));
   });
 
   test('variable reference permissions match the editor for all known Hak5 names', () {
@@ -113,7 +113,6 @@ END_IF
       r'$_OS = WINDOWS',
       r'VAR $_OS=0',
       'EXTENSION OS_DETECTION',
-      'EXTENSION OTHER\nEND_EXTENSION',
     ]) {
       expect(validator.validate(script).hasErrors, isTrue, reason: script);
     }
