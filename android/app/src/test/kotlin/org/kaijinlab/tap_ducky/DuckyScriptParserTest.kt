@@ -543,4 +543,24 @@ class DuckyScriptParserTest {
     assertEquals(KeyboardLayout.LAYOUT_US, duckyLanguageLayout("en"))
     assertEquals(KeyboardLayout.LAYOUT_US, duckyLanguageLayout("xx"))
   }
+
+  @Test
+  fun lockVariablesAndWaitCommandsAreAccepted() {
+    val commands = DuckyScriptParser().parse(
+      "IF (\$_CAPSLOCK_ON == TRUE) THEN\nWAIT_FOR_NUM_CHANGE\nEND_IF\n" +
+        "SAVE_HOST_KEYBOARD_LOCK_STATE\nDELAY 10\nRESTORE_HOST_KEYBOARD_LOCK_STATE",
+    )
+    assertEquals(
+      listOf(
+        CommandType.IF,
+        CommandType.WAIT_FOR_LOCK_STATE,
+        CommandType.END_IF,
+        CommandType.SAVE_LOCK_STATE,
+        CommandType.DELAY,
+        CommandType.RESTORE_LOCK_STATE,
+      ),
+      commands.map { it.type },
+    )
+    assertEquals(listOf("NUMCHANGE"), commands[1].args)
+  }
 }

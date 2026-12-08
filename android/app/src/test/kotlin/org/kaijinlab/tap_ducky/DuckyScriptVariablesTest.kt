@@ -16,9 +16,9 @@ class DuckyScriptVariablesTest {
     val readOnly = DuckyScriptVariables.readOnly
     val unavailable = DuckyScriptVariables.unavailable
     val writable = DuckyScriptVariables.reserved - readOnly - unavailable
-    assertEquals(17, readOnly.size)
+    assertEquals(24, readOnly.size)
     assertEquals(8, writable.size)
-    assertEquals(23, unavailable.size)
+    assertEquals(16, unavailable.size)
     assertEquals(48, DuckyScriptVariables.reserved.size)
 
     for (name in readOnly) {
@@ -385,7 +385,8 @@ class DuckyScriptVariablesTest {
       "\$_RANDOM_UPPER_LETTER_KEYCODE" to
         "No single-stroke characters for \$_RANDOM_UPPER_LETTER_KEYCODE in the selected layout",
       "\$_CURRENT_VID" to "\$_CURRENT_VID is unavailable for the current USB gadget",
-      "\$_NUMLOCK_ON" to "\$_NUMLOCK_ON is a Hak5 variable unavailable in TapDucky",
+      "\$_NUMLOCK_ON" to "\$_NUMLOCK_ON is unavailable for the current USB gadget",
+      "\$_JITTER_ENABLED" to "\$_JITTER_ENABLED is a Hak5 variable unavailable in TapDucky",
     )
     for ((variable, expectedMessage) in invalidReads) {
       val error = assertThrows(DuckyVariableException::class.java) {

@@ -2505,11 +2505,13 @@ class DuckyScriptExecutor(
       }
 
       CommandType.ALTCHAR -> {
+        ensureNumLock()
         altChar(cmd.args.firstOrNull().orEmpty())
         setExitCode(0)
       }
 
       CommandType.ALTSTRING -> {
+        ensureNumLock()
         altString(cmd.args.firstOrNull().orEmpty())
         setExitCode(0)
       }
@@ -2540,9 +2542,23 @@ class DuckyScriptExecutor(
       }
 
       CommandType.SAVE_ATTACKMODE, CommandType.RESTORE_ATTACKMODE,
-      CommandType.SAVE_LOCK_STATE, CommandType.RESTORE_LOCK_STATE,
-      CommandType.WAIT_FOR_LOCK_STATE, CommandType.STORAGE_WAIT -> {
+      CommandType.STORAGE_WAIT -> {
         log.log("ducky", "${cmd.type.name} is a no-op on TapDucky")
+        setExitCode(0)
+      }
+
+      CommandType.SAVE_LOCK_STATE -> {
+        manager.saveHostLockState()
+        setExitCode(0)
+      }
+
+      CommandType.RESTORE_LOCK_STATE -> {
+        manager.restoreHostLockState()
+        setExitCode(0)
+      }
+
+      CommandType.WAIT_FOR_LOCK_STATE -> {
+        waitForLockState(cmd.args.firstOrNull().orEmpty())
         setExitCode(0)
       }
 
@@ -2896,6 +2912,46 @@ class DuckyScriptExecutor(
       val value = ch.code
       if (value < 0x20 || value > 0x7E) continue
       altChar(value.toString())
+    }
+  }
+
+  /**
+   * ALT+numpad codes only produce digits when NumLock is on. The host LED
+   * report tells us the current state; without a reply we leave it alone
+   * rather than risk toggling NumLock off.
+   */
+  private fun ensureNumLock() {
+    val bits = manager.scriptLockBits(force = true) ?: return
+    if (bits and 0x01 != 0) return
+    val numLock = HidSpec.keyCodeFor("NUMLOCK") ?: 0x53
+    sendKeyWithInjectedMods(numLock)
+    sleepMsCancellable(50, "NumLock settle")
+  }
+
+  private fun waitForLockState(target: String) {
+    val bit = when {
+      target.startsWith("CAPS") -> 0x02
+      target.startsWith("NUM") -> 0x01
+      target.startsWith("SCROLL") -> 0x04
+      else -> throw IllegalArgumentException("WAIT_FOR unsupported lock target: $target")
+    }
+    val wantOn = target.endsWith("ON")
+    val wantOff = target.endsWith("OFF")
+    val wantChange = target.endsWith("CHANGE")
+    require(wantOn || wantOff || wantChange) {
+      "WAIT_FOR unsupported lock target: $target"
+    }
+    val initial = manager.scriptLockBits(force = true)
+    while (true) {
+      throwIfCancelled()
+      val bits = manager.scriptLockBits(force = true)
+      if (bits != null) {
+        val on = bits and bit != 0
+        if (wantOn && on) return
+        if (wantOff && !on) return
+        if (wantChange && initial != null && on != (initial and bit != 0)) return
+      }
+      sleepMsCancellable(50, "Waiting for $target")
     }
   }
 

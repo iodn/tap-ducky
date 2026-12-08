@@ -65,6 +65,12 @@ class GadgetManager(
   private var keyboardMayBeHeld = false
   private var mouseButtonsMayBeHeld = false
 
+  private val lockReadLock = Any()
+  @Volatile private var hostLockBits: Int? = null
+  @Volatile private var hostLockReplySeen = false
+  @Volatile private var hostLockReadAtMs = 0L
+  @Volatile private var savedHostLockBits: Int? = null
+
   class HidWriteException(
     val errorCode: String,
     message: String
@@ -1094,6 +1100,56 @@ class GadgetManager(
     return writeHidReport(path, report)
   }
 
+  /**
+   * Read the latest host keyboard LED report. The gadget is configured with
+   * `no_out_endpoint=1`, so the kernel f_hid SET_REPORT path stores the last
+   * LED report and returns it to a userspace read of /dev/hidgN.
+   *
+   * Cached briefly because expressions may read the lock variables in a
+   * tight loop. `force` is used by waits and by SAVE/RESTORE.
+   */
+  internal fun scriptLockBits(force: Boolean = false): Int? {
+    val now = System.currentTimeMillis()
+    if (!force && hostLockBits != null && now - hostLockReadAtMs < 100) return hostLockBits
+    synchronized(lockReadLock) {
+      val lockedNow = System.currentTimeMillis()
+      if (!force && hostLockBits != null && lockedNow - hostLockReadAtMs < 100) return hostLockBits
+      hostLockReadAtMs = lockedNow
+      if (!prefs.armed || !statusRef.get().gadgetBound) return hostLockBits
+      val path = prefs.activeKeyboardDev ?: return hostLockBits
+      val script = "timeout 0.3 dd if=${shQuote(path)} bs=1 count=1 2>/dev/null | od -An -tu1"
+      val result = root.exec(script, timeoutSec = 2)
+      val value = result.stdout.trim().split(Regex("\\s+")).firstOrNull()?.toIntOrNull()
+      if (result.ok && value != null) {
+        hostLockBits = value and 0x07
+        hostLockReplySeen = true
+      }
+      return hostLockBits
+    }
+  }
+
+  fun saveHostLockState() {
+    savedHostLockBits = scriptLockBits(force = true)
+    hostLockReplySeen = false
+  }
+
+  fun restoreHostLockState() {
+    val saved = savedHostLockBits ?: return
+    val current = scriptLockBits(force = true) ?: return
+    val path = prefs.activeKeyboardDev ?: return
+    val changed = saved xor current
+    val toggles = listOf(
+      0x02 to (HidSpec.keyCodeFor("CAPSLOCK") ?: 0x39),
+      0x01 to (HidSpec.keyCodeFor("NUMLOCK") ?: 0x53),
+      0x04 to (HidSpec.keyCodeFor("SCROLLLOCK") ?: 0x47),
+    )
+    for ((bit, keyCode) in toggles) {
+      if (changed and bit == 0) continue
+      writeKeyboardTap(path, mods = 0, key = keyCode)
+      Thread.sleep(50)
+    }
+  }
+
   private fun mediaUsage(code: String): Int? = when (code.uppercase(Locale.US)) {
     // TapDucky media aliases.
     "PLAYPAUSE", "MEDIA_PLAYPAUSE" -> 0xCD
@@ -1436,6 +1492,13 @@ class GadgetManager(
       "\$_CURRENT_ATTACKMODE" -> status.scriptAttackMode
       "\$_CURRENT_VID" -> status.scriptVid
       "\$_CURRENT_PID" -> status.scriptPid
+      "\$_CAPSLOCK_ON" -> if ((hostLockBits ?: 0) and 0x02 != 0) 1 else 0
+      "\$_NUMLOCK_ON" -> if ((hostLockBits ?: 0) and 0x01 != 0) 1 else 0
+      "\$_SCROLLLOCK_ON" -> if ((hostLockBits ?: 0) and 0x04 != 0) 1 else 0
+      "\$_SAVED_CAPSLOCK_ON" -> if ((savedHostLockBits ?: 0) and 0x02 != 0) 1 else 0
+      "\$_SAVED_NUMLOCK_ON" -> if ((savedHostLockBits ?: 0) and 0x01 != 0) 1 else 0
+      "\$_SAVED_SCROLLLOCK_ON" -> if ((savedHostLockBits ?: 0) and 0x04 != 0) 1 else 0
+      "\$_RECEIVED_HOST_LOCK_LED_REPLY" -> if (hostLockReplySeen) 1 else 0
       else -> null
     }
   }
