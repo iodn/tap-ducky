@@ -48,6 +48,7 @@ class GadgetManager(
   private var hostConfigurationRequestCount: Int = 0
   @Volatile private var scriptConfigurationRaw: Int = 0
   @Volatile private var scriptConfigurationBase: Int = 0
+  @Volatile private var attackModeDetached = false
 
   private val execSinkRef = AtomicReference<EventChannel.EventSink?>(null)
   private val executionLock = Any()
@@ -557,6 +558,11 @@ class GadgetManager(
     }
     desiredProfile = profile
     prefs.armed = true
+    if (attackModeDetached) {
+      // A previous payload may have ended while ATTACKMODE OFF left the port
+      // disconnected. Reconnect before this session can use the gadget again.
+      attackModeDetached = !reattachAttackModeUsb()
+    }
     statusRef.updateAndGet { it.copy(usbRestorePhase = null) }
     prefs.desiredRole = profile.roleType
     prepareAttempted = false
@@ -788,6 +794,10 @@ class GadgetManager(
 
   @Synchronized
   fun deactivate() {
+    val wasDetached = attackModeDetached
+    // Capture the controller before restoreStockUsb() clears session artifacts.
+    val detachedGadgetDir = prefs.pendingGadgetDir ?: prefs.activeGadgetDir
+    val detachedUdc = prefs.sharedController ?: prefs.originalStockUdc ?: ""
     prefs.armed = false
     requestExecutionCancellation()
     val current = statusRef.get()
@@ -810,6 +820,10 @@ class GadgetManager(
       restoreStockUsb()
     } finally {
       hostOsObserver.stop()
+    }
+    if (wasDetached) {
+      // Disarming must not leave the phone's USB port dead after ATTACKMODE OFF.
+      attackModeDetached = !reattachAttackModeUsb(detachedGadgetDir, detachedUdc)
     }
   }
 
@@ -1156,7 +1170,85 @@ class GadgetManager(
     } catch (e: Exception) {
       log.logError("exfil", "Could not append to loot.bin: ${e.message}")
     }
-  }  fun restoreHostLockState() {
+  }
+
+  /**
+   * Reconnect the USB data lines after a payload left ATTACKMODE OFF active.
+   * Used by session lifecycle recovery, where the payload is not running and
+   * cannot issue ATTACKMODE HID itself.
+   */
+  @Synchronized
+  private fun reattachAttackModeUsb(
+    gadgetDir: String? = prefs.pendingGadgetDir ?: prefs.activeGadgetDir,
+    udc: String = prefs.sharedController ?: prefs.originalStockUdc ?: "",
+  ): Boolean {
+    if (gadgetDir != null && !gadgetDir.matches(Regex("[A-Za-z0-9._-]+"))) return false
+    if (udc.isNotEmpty() && !udc.matches(Regex("[A-Za-z0-9._-]+"))) return false
+    if (gadgetDir == null && udc.isEmpty()) return false
+    val result = root.exec(
+      buildAttackModeUsbScript(detached = false, gadgetDir = gadgetDir ?: "", udcHint = udc),
+      timeoutSec = 10,
+    )
+    return if (result.ok) {
+      log.log("attackmode", "USB data lines reconnected")
+      true
+    } else {
+      log.logError("attackmode", "Could not reconnect the USB gadget: ${result.stderr.trim()}")
+      false
+    }
+  }
+
+  /**
+   * Bind or detach the prepared gadget's USB data lines for DuckyScript
+   * ATTACKMODE. OFF disconnects the port without restoring Android's USB
+   * configuration; HID reconnects the same prepared gadget. The session stays
+   * armed so the payload can continue and reconnect later.
+   *
+   * This changes the UDC connection while the host is attached, which is
+   * exactly what ATTACKMODE requires; the app's normal arming path still
+   * refuses to touch an attached UDC.
+   */
+  @Synchronized
+  fun setAttackModeDetached(detached: Boolean): Boolean {
+    if (!prefs.armed) {
+      log.logError("attackmode", "Session is not armed")
+      return false
+    }
+    val gadgetDir = prefs.pendingGadgetDir ?: prefs.activeGadgetDir ?: run {
+      log.logError("attackmode", "No TapDucky gadget is prepared")
+      return false
+    }
+    if (!gadgetDir.matches(Regex("[A-Za-z0-9._-]+"))) return false
+    val udc = prefs.sharedController ?: prefs.originalStockUdc ?: ""
+    if (!detached && !udc.matches(Regex("[A-Za-z0-9._-]+"))) {
+      log.logError("attackmode", "No UDC is available for rebinding")
+      return false
+    }
+    if (detached == attackModeDetached) return true
+
+    if (detached) releaseHeldInputBestEffort()
+    val result = root.exec(
+      buildAttackModeUsbScript(detached = detached, gadgetDir = gadgetDir, udcHint = udc),
+      timeoutSec = 10,
+    )
+    if (!result.ok) {
+      log.logError(
+        "attackmode",
+        "Could not ${if (detached) "detach" else "rebind"} the USB gadget: ${result.stderr.trim()}",
+      )
+      return false
+    }
+    attackModeDetached = detached
+    val mechanism = result.stdout.trim().lineSequence().lastOrNull().orEmpty()
+    log.log(
+      "attackmode",
+      if (detached) "USB gadget detached ($mechanism)" else "USB gadget reconnected ($mechanism)",
+    )
+    refreshAndEmitStatus()
+    return true
+  }
+
+  fun restoreHostLockState() {
     val saved = savedHostLockBits ?: return
     val current = scriptLockBits(force = true) ?: return
     val path = prefs.activeKeyboardDev ?: return

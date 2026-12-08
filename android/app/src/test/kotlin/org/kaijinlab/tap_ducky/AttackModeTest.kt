@@ -83,4 +83,29 @@ class AttackModeTest {
     }
     assertTrue(error.message?.contains("unsupported ATTACKMODE token") == true)
   }
+
+  @Test
+  fun detachScriptPrefersSoftConnectAndKeepsUdcFallback() {
+    val script = buildAttackModeUsbScript(detached = true, gadgetDir = "g1", udcHint = "16751000.usb0")
+    assertTrue(script.contains("printf disconnect > \"/sys/class/udc/\$U/soft_connect\""))
+    assertTrue(script.contains("echo \"soft_connect:disconnect:\$U\""))
+    assertTrue(script.contains("echo '' > \"\$G/UDC\""))
+    assertTrue(script.contains("G=\"\$B/g1\""))
+  }
+
+  @Test
+  fun reconnectScriptAcceptsAnAlreadyBoundGadget() {
+    val script = buildAttackModeUsbScript(detached = false, gadgetDir = "g1", udcHint = "16751000.usb0")
+    assertTrue(script.contains("printf connect > \"/sys/class/udc/\$U/soft_connect\""))
+    assertTrue(script.contains("echo \"already_bound:\$V\""))
+    assertTrue(script.contains("printf '%s' '16751000.usb0' > \"\$G/UDC\""))
+  }
+
+  @Test
+  fun reconnectScriptFallsBackToTheHintWhenConfigfsIsEmpty() {
+    val script = buildAttackModeUsbScript(detached = false, gadgetDir = "", udcHint = "16751000.usb0")
+    assertTrue(script.contains("U=\$(cat \"\$G/UDC\" 2>/dev/null || true)"))
+    assertTrue(script.contains("[ -n \"\$U\" ] || U='16751000.usb0'"))
+    assertTrue(script.contains("[ -n '16751000.usb0' ] || exit 1"))
+  }
 }

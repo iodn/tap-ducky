@@ -2324,14 +2324,6 @@ class DuckyScriptExecutor(
     return sb.toString()
   }
 
-  private fun managerUpdateAttackMode(args: List<String>): Boolean {
-    val candidates = listOf("updateAttackMode", "setAttackMode", "attackMode", "setMode")
-    if (tryInvokeAny(candidates, listOf(args))) return true
-    if (tryInvokeAny(candidates, listOf(args.toTypedArray()))) return true
-    if (tryInvokeAny(candidates, listOf(args.joinToString(" ")))) return true
-    return false
-  }
-
   private fun managerSendMediaKey(code: String): Boolean {
     val c = code.uppercase(Locale.US)
     val sent = manager.sendMediaKey(c)
@@ -2760,7 +2752,25 @@ class DuckyScriptExecutor(
       }
 
       CommandType.ATTACKMODE -> {
-        managerUpdateAttackMode(cmd.args)
+        val spec = parseAttackModeSpec(cmd.args, cmd.lineNumber)
+        val hasIdentity = spec.vid != null || spec.pid != null || spec.vidRandom || spec.pidRandom ||
+          spec.vidVariable != null || spec.pidVariable != null ||
+          spec.manufacturer != null || spec.product != null || spec.serial != null ||
+          spec.manufacturerRandom || spec.productRandom || spec.serialRandom
+        val ok = when {
+          spec.wantOff -> manager.setAttackModeDetached(true)
+          spec.wantHid || hasIdentity -> manager.setAttackModeDetached(false)
+          else -> true
+        }
+        if (!ok) {
+          throw IllegalStateException("ATTACKMODE ${if (spec.wantOff) "OFF" else "HID"} failed")
+        }
+        if (hasIdentity) {
+          log.log("attackmode", "ATTACKMODE identity operands are validated but not applied yet")
+        }
+        if (spec.unsupportedComposite && !spec.wantHid) {
+          log.log("attackmode", "Composite ATTACKMODE mode is unavailable; keeping HID")
+        }
         setExitCode(0)
       }
 
@@ -3217,44 +3227,6 @@ class DuckyScriptExecutor(
   private fun sendMouseReport(buttons: Int, dx: Int, dy: Int, wheel: Int) {
     throwIfCancelled()
     manager.sendMouseReport(buttons, dx, dy, wheel)
-  }
-
-  private fun tryInvokeAny(names: List<String>, args: List<Any>): Boolean {
-    for (n in names) if (tryInvokeByName(n, args)) return true
-    return false
-  }
-
-  private fun tryInvokeByName(methodName: String, args: List<Any>): Boolean {
-    val methods = manager.javaClass.methods.filter { it.name == methodName && it.parameterTypes.size == args.size }
-    for (m in methods) {
-      val converted = convertArgs(m.parameterTypes, args) ?: continue
-      return try { m.isAccessible = true; m.invoke(manager, *converted.toTypedArray()); true } catch (_: Throwable) { false }
-    }
-    val methodsCi = manager.javaClass.methods.filter { it.name.equals(methodName, ignoreCase = true) && it.parameterTypes.size == args.size }
-    for (m in methodsCi) {
-      val converted = convertArgs(m.parameterTypes, args) ?: continue
-      return try { m.isAccessible = true; m.invoke(manager, *converted.toTypedArray()); true } catch (_: Throwable) { false }
-    }
-    return false
-  }
-
-  private fun convertArgs(paramTypes: Array<Class<*>>, args: List<Any>): List<Any?>? {
-    val out = ArrayList<Any?>(args.size)
-    for (i in args.indices) {
-      val p = paramTypes[i]
-      val a = args[i]
-      val v = when {
-        p == Int::class.javaPrimitiveType || p == Int::class.java -> (a as? Int) ?: (a.toString().toIntOrNull() ?: return null)
-        p == Long::class.javaPrimitiveType || p == Long::class.java -> ((a as? Int)?.toLong()) ?: (a.toString().toLongOrNull() ?: return null)
-        p == Short::class.javaPrimitiveType || p == Short::class.java -> ((a as? Int)?.toShort()) ?: (a.toString().toShortOrNull() ?: return null)
-        p == Byte::class.javaPrimitiveType || p == Byte::class.java -> ((a as? Int)?.toByte()) ?: (a.toString().toByteOrNull() ?: return null)
-        p == Boolean::class.javaPrimitiveType || p == Boolean::class.java -> (a as? Boolean) ?: a.toString().equals("true", ignoreCase = true)
-        p == String::class.java -> a.toString()
-        else -> if (p.isInstance(a)) a else return null
-      }
-      out.add(v)
-    }
-    return out
   }
 }
 

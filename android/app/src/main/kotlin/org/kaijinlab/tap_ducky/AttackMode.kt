@@ -123,3 +123,52 @@ private fun parseAttackModeHex(value: String): Int? {
   if (!text.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) return null
   return text.toInt(16)
 }
+
+/**
+ * Build the USB detach/reconnect script used by ATTACKMODE.
+ *
+ * soft_connect pulls the data lines up or down without unbinding the gadget.
+ * That matters on phones whose vendor USB state machine rebinds the UDC a
+ * moment after an explicit unbind (observed as -EBUSY on the Honor LDY-AN00);
+ * the gadget stays bound and the host sees a clean disconnect. Controllers
+ * without soft_connect fall back to the configfs UDC attribute, where an
+ * already-bound gadget counts as a successful bind.
+ */
+internal fun buildAttackModeUsbScript(
+  detached: Boolean,
+  gadgetDir: String,
+  udcHint: String,
+): String {
+  val verb = if (detached) "disconnect" else "connect"
+  val fallback = if (detached) {
+    "echo '' > \"\$G/UDC\""
+  } else {
+    """
+    V=${'$'}(cat "${'$'}G/UDC" 2>/dev/null || true)
+    if [ -n "${'$'}V" ]; then
+      echo "already_bound:${'$'}V"
+      exit 0
+    fi
+    [ -n '$udcHint' ] || exit 1
+    printf '%s' '$udcHint' > "${'$'}G/UDC"
+    echo "udc_bind:$udcHint"
+    """.trimIndent()
+  }
+  return """
+    set -e
+    B=""
+    for base in /config/usb_gadget /sys/kernel/config/usb_gadget; do
+      if [ -d "${'$'}base" ]; then B="${'$'}base"; break; fi
+    done
+    [ -n "${'$'}B" ]
+    G="${'$'}B/$gadgetDir"
+    U=${'$'}(cat "${'$'}G/UDC" 2>/dev/null || true)
+    [ -n "${'$'}U" ] || U='$udcHint'
+    if [ -n "${'$'}U" ] && [ -e "/sys/class/udc/${'$'}U/soft_connect" ] &&
+      printf $verb > "/sys/class/udc/${'$'}U/soft_connect" 2>/dev/null; then
+      echo "soft_connect:$verb:${'$'}U"
+      exit 0
+    fi
+    $fallback
+  """.trimIndent()
+}
