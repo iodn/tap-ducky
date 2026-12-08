@@ -530,6 +530,7 @@ class DuckyScriptValidator {
     r'$_LED_SHOW_NUM',
     r'$_LED_SHOW_SCROLL',
     r'$_LED_SHOW_STORAGE_ACTIVITY',
+    r'$_EXFIL_MODE_ENABLED',
   };
   static const _variableName = r'\$(?:[A-Za-z0-9_]+|\?)';
   static final _variablePattern = RegExp(_variableName);
@@ -555,9 +556,7 @@ class DuckyScriptValidator {
   }
   static final _integerLiteral = RegExp(r'^[+-]?(?:0x[0-9a-f]+|\d+)$', caseSensitive: false);
   static final _defineDeclaration = RegExp(r'^DEFINE\s+(\S+)\s(.*)$', caseSensitive: false);
-  static const unsupportedHak5Variables = {
-    r'$_EXFIL_MODE_ENABLED',
-  };
+  static const unsupportedHak5Variables = <String>{};
 
   ValidationResult validate(
     String script, {

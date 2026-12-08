@@ -1534,6 +1534,7 @@ class DuckyScriptExecutor(
     manager::readScriptUsbVariable,
     manager::scriptKeyStroke,
     setConfigCount = manager::setScriptConfigurationCount,
+    setExfilReflection = manager::setExfilReflectionEnabled,
   )
   private var scriptButtonRegistered = false
   private var buttonBody: List<DuckyCommand>? = null
@@ -1590,6 +1591,7 @@ class DuckyScriptExecutor(
       }
     } finally {
       manager.setScriptJitter(null, null)
+      manager.setExfilReflectionEnabled(false)
     }
   }
 

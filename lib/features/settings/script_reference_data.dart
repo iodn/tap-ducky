@@ -499,13 +499,15 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
           'Writable LED-behavior flags accepted for compatibility. TapDucky has '
           'no Rubber Ducky LEDs, so the stored values have no visual effect.',
     ),
-  ],
-  'Unavailable Reserved Variables': [
     (
       syntax: r'$_EXFIL_MODE_ENABLED',
       description:
-          'Keystroke-reflection mode is not implemented in TapDucky; neither '
-          'reads nor writes are supported.',
+          'Writable keystroke-reflection flag, default FALSE. While TRUE, '
+          'TapDucky records host CapsLock (0) and NumLock (1) toggles into '
+          'loot.bin, most-significant bit first; ScrollLock ends the '
+          'transmission. Requires ATTACKMODE HID. Call '
+          'SAVE_HOST_KEYBOARD_LOCK_STATE first, as the official payloads do, '
+          'so the starting lock state is known.',
     ),
   ],
   'Payload Parameters and Examples': [

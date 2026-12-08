@@ -39,6 +39,7 @@ internal class DuckyScriptVariables(
   private val strokeFor: (Char) -> KeyStroke?,
   private val seed: Int = Random.Default.nextInt(65536),
   private val setConfigCount: (Int) -> Unit = {},
+  private val setExfilReflection: (Boolean) -> Unit = {},
 ) {
   private val random = Random(seed)
   private var randomMin = 0
@@ -66,6 +67,7 @@ internal class DuckyScriptVariables(
   private var ledShowNum = true
   private var ledShowScroll = true
   private var ledShowStorageActivity = true
+  private var exfilModeEnabled = false
 
   @Synchronized fun recordButtonPress(elapsedMs: Long) {
     lastButtonPressMs = elapsedMs
@@ -130,6 +132,8 @@ internal class DuckyScriptVariables(
     ledShowNum = true
     ledShowScroll = true
     ledShowStorageActivity = true
+    if (exfilModeEnabled) setExfilReflection(false)
+    exfilModeEnabled = false
   }
 
   /** Inactivity threshold used by WAIT_FOR_STORAGE_INACTIVITY. */
@@ -168,6 +172,7 @@ internal class DuckyScriptVariables(
     "\$_LED_SHOW_NUM" -> if (ledShowNum) 1 else 0
     "\$_LED_SHOW_SCROLL" -> if (ledShowScroll) 1 else 0
     "\$_LED_SHOW_STORAGE_ACTIVITY" -> if (ledShowStorageActivity) 1 else 0
+    "\$_EXFIL_MODE_ENABLED" -> if (exfilModeEnabled) 1 else 0
     "\$_RANDOM_MIN" -> randomMin
     "\$_RANDOM_MAX" -> randomMax
     "\$_RANDOM_SEED" -> seed
@@ -238,6 +243,13 @@ internal class DuckyScriptVariables(
       "\$_LED_SHOW_NUM" -> ledShowNum = value != 0
       "\$_LED_SHOW_SCROLL" -> ledShowScroll = value != 0
       "\$_LED_SHOW_STORAGE_ACTIVITY" -> ledShowStorageActivity = value != 0
+      "\$_EXFIL_MODE_ENABLED" -> {
+        val enabled = value != 0
+        if (enabled != exfilModeEnabled) {
+          exfilModeEnabled = enabled
+          setExfilReflection(enabled)
+        }
+      }
       "\$_BUTTON_TIMEOUT", "\$_RANDOM_MIN", "\$_RANDOM_MAX", "\$_PAYLOAD_PARSE_SPEED" -> {
         if (value !in 0..65535) {
           throw DuckyVariableException("$name requires a value from 0 to 65535, got $value")
@@ -294,9 +306,7 @@ internal class DuckyScriptVariables(
     )
     val readOnly = (usbVariables - writableUsbVariables) + randomKeySets.keys + randomAsciiSets.keys +
       setOf("\$_RANDOM_INT", "\$_RANDOM_SEED", "\$_RANDOM_UINT16")
-    val unavailable = setOf(
-      "\$_EXFIL_MODE_ENABLED",
-    )
+    val unavailable = emptySet<String>()
     val reserved = readOnly + unavailable + setOf(
       BUTTON_ENABLED, BUTTON_USER_DEFINED, BUTTON_PUSH_RECEIVED, "\$_BUTTON_TIMEOUT",
       "\$_RANDOM_MIN", "\$_RANDOM_MAX", INJECTING_LEDS_ENABLED, SYSTEM_LEDS_ENABLED,
@@ -305,7 +315,7 @@ internal class DuckyScriptVariables(
       "\$_STORAGE_ACTIVITY_TIMEOUT", "\$_STORAGE_LEDS_ENABLED",
       "\$_LED_CONTINUOUS_SHOW_STORAGE_ACTIVITY", "\$_EXFIL_LEDS_ENABLED",
       "\$_LED_SHOW_CAPS", "\$_LED_SHOW_NUM", "\$_LED_SHOW_SCROLL",
-      "\$_LED_SHOW_STORAGE_ACTIVITY",
+      "\$_LED_SHOW_STORAGE_ACTIVITY", "\$_EXFIL_MODE_ENABLED",
     )
   }
 }

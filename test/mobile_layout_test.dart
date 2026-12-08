@@ -353,8 +353,8 @@ void main() {
     await tester.tap(find.text('Internal variables').hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('Hak5 variables'), findsOneWidget);
-    expect(find.text('Writable (21)'), findsOneWidget);
-    expect(find.text('Unavailable (1)'), findsOneWidget);
+    expect(find.text('Writable (22)'), findsOneWidget);
+    expect(find.text('Unavailable (0)'), findsOneWidget);
     await tester.tap(find.text('Read-only (26)'));
     await tester.pumpAndSettle();
     expect(find.text(r'$_CURRENT_ATTACKMODE'), findsOneWidget);
