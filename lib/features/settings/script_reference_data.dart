@@ -482,22 +482,30 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
           'JITTER_MAX milliseconds (default 20); an explicit per-character '
           'delay is kept as the minimum.',
     ),
-  ],
-  'Unavailable Reserved Variables': [
     (
-      syntax:
-          r'$_STORAGE_LEDS_ENABLED, $_LED_CONTINUOUS_SHOW_STORAGE_ACTIVITY, '
-          r'$_EXFIL_LEDS_ENABLED, $_LED_SHOW_CAPS, $_LED_SHOW_NUM, $_LED_SHOW_SCROLL, '
-          r'$_LED_SHOW_STORAGE_ACTIVITY',
+      syntax: r'$_STORAGE_ACTIVE, $_STORAGE_ACTIVITY_TIMEOUT',
       description:
-          'Unavailable hardware indicator variables. Neither reads nor writes are supported.',
+          'STORAGE_ACTIVE is 1 while the TapDucky disk image is attached. '
+          'STORAGE_ACTIVITY_TIMEOUT (default 1000 ms) is the inactivity '
+          'threshold used by WAIT_FOR_STORAGE_INACTIVITY; activity is detected '
+          'from host writes to the image.',
     ),
     (
       syntax:
-          r'$_STORAGE_ACTIVITY_TIMEOUT, $_EXFIL_MODE_ENABLED, $_STORAGE_ACTIVE',
+          r'$_STORAGE_LEDS_ENABLED, $_LED_CONTINUOUS_SHOW_STORAGE_ACTIVITY, '
+          r'$_EXFIL_LEDS_ENABLED, $_LED_SHOW_CAPS, $_LED_SHOW_NUM, '
+          r'$_LED_SHOW_SCROLL, $_LED_SHOW_STORAGE_ACTIVITY',
       description:
-          'Unavailable hardware timing, storage, and USB counters or flags. '
-          'Neither reads nor writes are supported.',
+          'Writable LED-behavior flags accepted for compatibility. TapDucky has '
+          'no Rubber Ducky LEDs, so the stored values have no visual effect.',
+    ),
+  ],
+  'Unavailable Reserved Variables': [
+    (
+      syntax: r'$_EXFIL_MODE_ENABLED',
+      description:
+          'Keystroke-reflection mode is not implemented in TapDucky; neither '
+          'reads nor writes are supported.',
     ),
   ],
   'Payload Parameters and Examples': [

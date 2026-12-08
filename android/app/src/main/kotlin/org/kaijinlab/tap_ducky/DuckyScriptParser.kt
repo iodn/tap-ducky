@@ -673,8 +673,11 @@ class DuckyScriptParser {
         "RESTARTPAYLOAD" -> commands.add(DuckyCommand(CommandType.RESTART_PAYLOAD, emptyList(), lineNumber))
         "RESET" -> commands.add(DuckyCommand(CommandType.RESET_INPUT, emptyList(), lineNumber))
 
-        "WAITFORSTORAGEACTIVITY", "WAITFORSTORAGEINACTIVITY" ->
-          commands.add(DuckyCommand(CommandType.STORAGE_WAIT, emptyList(), lineNumber))
+        "WAITFORSTORAGEACTIVITY" ->
+          commands.add(DuckyCommand(CommandType.STORAGE_WAIT, listOf("activity"), lineNumber))
+
+        "WAITFORSTORAGEINACTIVITY" ->
+          commands.add(DuckyCommand(CommandType.STORAGE_WAIT, listOf("inactivity"), lineNumber))
 
         "ENABLESYSTEMLEDS", "DISABLESYSTEMLEDS" -> {
           commands.add(
@@ -1966,6 +1969,39 @@ class DuckyScriptExecutor(
     }
   }
 
+  private fun waitForStorageActivity() {
+    if (!manager.isAttackModeStorageActive()) {
+      throw IllegalStateException("WAIT_FOR_STORAGE_ACTIVITY requires ATTACKMODE STORAGE")
+    }
+    val start = manager.storageImageStamp()
+    val observed = waitForPredicateCancellable(600_000L, "Waiting for storage activity") {
+      !manager.isAttackModeStorageActive() || manager.storageImageStamp() != start
+    }
+    if (!observed) log.log("storage", "No storage activity detected before the wait limit")
+  }
+
+  private fun waitForStorageInactivity() {
+    if (!manager.isAttackModeStorageActive()) {
+      log.log("storage", "WAIT_FOR_STORAGE_INACTIVITY returns immediately without STORAGE mode")
+      return
+    }
+    val timeout = internalVariables.storageActivityTimeoutMs().coerceAtLeast(0)
+    var lastStamp = manager.storageImageStamp()
+    var lastChange = android.os.SystemClock.elapsedRealtime()
+    while (true) {
+      throwIfCancelled()
+      runPendingButtonCallback()
+      val now = android.os.SystemClock.elapsedRealtime()
+      val stamp = manager.storageImageStamp()
+      if (stamp != lastStamp) {
+        lastStamp = stamp
+        lastChange = now
+      }
+      if (now - lastChange >= timeout) return
+      Thread.sleep(100)
+    }
+  }
+
   private fun markStep(cmd: DuckyCommand, stepMessage: String?) {
     if (!isExecutable(cmd.type)) return
     completedSteps++
@@ -2662,7 +2698,11 @@ class DuckyScriptExecutor(
       }
 
       CommandType.STORAGE_WAIT -> {
-        log.log("ducky", "${cmd.type.name} is a no-op on TapDucky")
+        if (cmd.args.firstOrNull() == "inactivity") {
+          waitForStorageInactivity()
+        } else {
+          waitForStorageActivity()
+        }
         setExitCode(0)
       }
 

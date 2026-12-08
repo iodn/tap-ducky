@@ -33,6 +33,19 @@ class GadgetManager(
   private val storageMasterPath: String
     get() = File(context.filesDir, STORAGE_IMAGE_NAME).absolutePath
 
+  /** Whether the TapDucky storage LUN is currently attached. */
+  internal fun isAttackModeStorageActive(): Boolean = attackModeStorage
+
+  /**
+   * Change stamp for the working storage image. Host writes update the file
+   * mtime/length, which drives WAIT_FOR_STORAGE_ACTIVITY/INACTIVITY.
+   */
+  internal fun storageImageStamp(): Long? {
+    val file = File(STORAGE_WORK_IMAGE)
+    if (!file.isFile) return null
+    return file.lastModified() * 1_000_003L + file.length()
+  }
+
   /** Stage the kernel-writable image copy outside the USB-critical section. */
   private fun stageStorageWorkImage(): Boolean {
     val result = root.exec(
@@ -1876,6 +1889,7 @@ class GadgetManager(
         status.inferredHostOs.takeIf { status.desiredArmed && status.deviceConnected },
       )
       "\$_CURRENT_ATTACKMODE" -> if (attackModeDetached) 0 else status.scriptAttackMode
+      "\$_STORAGE_ACTIVE" -> if (attackModeStorage) 1 else 0
       "\$_CURRENT_VID" -> status.scriptVid
       "\$_CURRENT_PID" -> status.scriptPid
       "\$_CAPSLOCK_ON" -> if ((hostLockBits ?: 0) and 0x02 != 0) 1 else 0

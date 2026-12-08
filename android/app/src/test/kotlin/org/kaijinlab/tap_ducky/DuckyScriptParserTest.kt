@@ -671,4 +671,17 @@ class DuckyScriptParserTest {
     assertEquals(listOf("Hello, world! 123"), commands[6].args)
     assertEquals(listOf("2"), commands.last().args)
   }
+
+  @Test
+  fun storageWaitCommandsKeepTheirDirection() {
+    val commands = DuckyScriptParser().parse(
+      "WAIT_FOR_STORAGE_ACTIVITY\nWAIT_FOR_STORAGE_INACTIVITY",
+    )
+    assertEquals(
+      listOf(CommandType.STORAGE_WAIT, CommandType.STORAGE_WAIT),
+      commands.map { it.type },
+    )
+    assertEquals(listOf("activity"), commands[0].args)
+    assertEquals(listOf("inactivity"), commands[1].args)
+  }
 }

@@ -225,9 +225,11 @@ class AttackModeTest {
       storageImage = "/data/local/tmp/tapducky-storage.img",
     )
     assertTrue(script.contains("FS=\"\$G/functions/mass_storage.tapducky\""))
-    assertTrue(script.contains("[ -f '/data/local/tmp/tapducky-storage.img' ] || exit 1"))
-    assertTrue(script.contains("printf '%s' '/data/local/tmp/tapducky-storage.img' > \"\$FS/lun.0/file\""))
-    assertTrue(script.contains("printf '1\\n' > \"\$FS/lun.0/removable\""))
+    assertTrue(script.contains("WORK='/data/local/tmp/tapducky-storage.img'"))
+    assertTrue(script.contains("[ -f \"\$WORK\" ] || exit 1"))
+    assertTrue(script.contains("printf '%s' \"\$WORK\" > \"\$FS/lun.0/file\""))
+    assertTrue(script.contains("[ \"\$(cat \"\$FS/lun.0/ro\" 2>/dev/null)\" = \"0\" ] || exit 1"))
+    assertTrue(script.contains("while [ ! -L \"\$C/mass_storage.tapducky\" ]"))
     assertTrue(script.contains("ln -s \"\$FS\" \"\$C/mass_storage.tapducky\""))
     assertTrue(script.contains("reenumerated:identity:\$BIND"))
   }

@@ -378,15 +378,28 @@ private fun storageLunBlock(storage: Boolean, image: String): String {
   val work = Configfs.shEscape(image)
   val action = if (storage) {
     """
-    [ -n $work ] || exit 1
-    [ -f $work ] || exit 1
+    WORK=$work
+    [ -n "${'$'}WORK" ] || exit 1
+    [ -f "${'$'}WORK" ] || exit 1
     [ -d "${'$'}FS" ] || mkdir "${'$'}FS"
-    printf '1\n' > "${'$'}FS/lun.0/removable"
-    printf '0\n' > "${'$'}FS/lun.0/ro"
-    printf '0\n' > "${'$'}FS/lun.0/cdrom"
-    printf '%s' $work > "${'$'}FS/lun.0/file"
+    printf '1\n' > "${'$'}FS/lun.0/removable" 2>/dev/null || true
+    printf '0\n' > "${'$'}FS/lun.0/ro" 2>/dev/null || true
+    printf '0\n' > "${'$'}FS/lun.0/cdrom" 2>/dev/null || true
+    [ "${'$'}(cat "${'$'}FS/lun.0/ro" 2>/dev/null)" = "0" ] || exit 1
+    printf '%s' "${'$'}WORK" > "${'$'}FS/lun.0/file" 2>/dev/null || true
+    [ "${'$'}(cat "${'$'}FS/lun.0/file" 2>/dev/null)" = "${'$'}WORK" ] || exit 1
     if [ ! -L "${'$'}C/mass_storage.tapducky" ]; then
-      ln -s "${'$'}FS" "${'$'}C/mass_storage.tapducky"
+      LINK_TRIES=0
+      while [ ! -L "${'$'}C/mass_storage.tapducky" ]; do
+        if ln -s "${'$'}FS" "${'$'}C/mass_storage.tapducky" 2>/dev/null; then
+          break
+        fi
+        # A vendor USB state machine may have re-bound the gadget; unbind and
+        # retry the config link instead of failing the whole ATTACKMODE.
+        echo '' > "${'$'}G/UDC" 2>/dev/null || true
+        LINK_TRIES=$((LINK_TRIES + 1))
+        [ "${'$'}LINK_TRIES" -lt 5 ] || exit 1
+      done
     fi
     """.trimIndent()
   } else {

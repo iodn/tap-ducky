@@ -499,7 +499,7 @@ class DuckyScriptValidator {
   static const int _maxScriptRepeats = 20000;
   static const _hostOsVariable = r'$_OS';
   static const readOnlyHak5Variables = {
-    r'$_CURRENT_VID', r'$_CURRENT_PID', r'$_CURRENT_ATTACKMODE',
+    r'$_CURRENT_VID', r'$_CURRENT_PID', r'$_CURRENT_ATTACKMODE', r'$_STORAGE_ACTIVE',
     r'$_CAPSLOCK_ON', r'$_NUMLOCK_ON', r'$_SCROLLLOCK_ON',
     r'$_SAVED_CAPSLOCK_ON', r'$_SAVED_NUMLOCK_ON', r'$_SAVED_SCROLLLOCK_ON',
     r'$_RECEIVED_HOST_LOCK_LED_REPLY',
@@ -513,6 +513,7 @@ class DuckyScriptValidator {
   static const _unsignedHak5Variables = {
     r'$_RANDOM_MIN', r'$_RANDOM_MAX', r'$_BUTTON_TIMEOUT', r'$_PAYLOAD_PARSE_SPEED',
     _hostOsVariable, r'$_HOST_CONFIGURATION_REQUEST_COUNT', r'$_JITTER_MAX',
+    r'$_STORAGE_ACTIVITY_TIMEOUT',
   };
   static const writableHak5Variables = {
     ..._unsignedHak5Variables,
@@ -522,6 +523,13 @@ class DuckyScriptValidator {
     r'$_SYSTEM_LEDS_ENABLED',
     r'$_BUTTON_PUSH_RECEIVED',
     r'$_JITTER_ENABLED',
+    r'$_STORAGE_LEDS_ENABLED',
+    r'$_LED_CONTINUOUS_SHOW_STORAGE_ACTIVITY',
+    r'$_EXFIL_LEDS_ENABLED',
+    r'$_LED_SHOW_CAPS',
+    r'$_LED_SHOW_NUM',
+    r'$_LED_SHOW_SCROLL',
+    r'$_LED_SHOW_STORAGE_ACTIVITY',
   };
   static const _variableName = r'\$(?:[A-Za-z0-9_]+|\?)';
   static final _variablePattern = RegExp(_variableName);
@@ -548,13 +556,7 @@ class DuckyScriptValidator {
   static final _integerLiteral = RegExp(r'^[+-]?(?:0x[0-9a-f]+|\d+)$', caseSensitive: false);
   static final _defineDeclaration = RegExp(r'^DEFINE\s+(\S+)\s(.*)$', caseSensitive: false);
   static const unsupportedHak5Variables = {
-    r'$_STORAGE_LEDS_ENABLED',
-    r'$_LED_CONTINUOUS_SHOW_STORAGE_ACTIVITY',
-    r'$_EXFIL_LEDS_ENABLED', r'$_LED_SHOW_CAPS', r'$_LED_SHOW_NUM',
-    r'$_LED_SHOW_SCROLL',
-    r'$_STORAGE_ACTIVITY_TIMEOUT',
     r'$_EXFIL_MODE_ENABLED',
-    r'$_LED_SHOW_STORAGE_ACTIVITY', r'$_STORAGE_ACTIVE',
   };
 
   ValidationResult validate(

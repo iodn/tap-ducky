@@ -58,6 +58,14 @@ internal class DuckyScriptVariables(
   private var osOverride: Int? = null
   private var jitterEnabled = false
   private var jitterMaxMs = 20
+  private var storageActivityTimeout = 1000
+  private var storageLedsEnabled = true
+  private var ledContinuousStorageActivity = true
+  private var exfilLedsEnabled = true
+  private var ledShowCaps = true
+  private var ledShowNum = true
+  private var ledShowScroll = true
+  private var ledShowStorageActivity = true
 
   @Synchronized fun recordButtonPress(elapsedMs: Long) {
     lastButtonPressMs = elapsedMs
@@ -114,7 +122,18 @@ internal class DuckyScriptVariables(
     osOverride = null
     jitterEnabled = false
     jitterMaxMs = 20
+    storageActivityTimeout = 1000
+    storageLedsEnabled = true
+    ledContinuousStorageActivity = true
+    exfilLedsEnabled = true
+    ledShowCaps = true
+    ledShowNum = true
+    ledShowScroll = true
+    ledShowStorageActivity = true
   }
+
+  /** Inactivity threshold used by WAIT_FOR_STORAGE_INACTIVITY. */
+  @Synchronized fun storageActivityTimeoutMs(): Int = storageActivityTimeout
 
   /** Whether payload jitter currently perturbs keystroke pacing. */
   @Synchronized fun jitterActive(): Boolean = jitterEnabled
@@ -141,6 +160,14 @@ internal class DuckyScriptVariables(
       ?: throw DuckyVariableException("$name is unavailable for the current USB gadget")
     "\$_JITTER_ENABLED" -> if (jitterEnabled) 1 else 0
     "\$_JITTER_MAX" -> jitterMaxMs
+    "\$_STORAGE_ACTIVITY_TIMEOUT" -> storageActivityTimeout
+    "\$_STORAGE_LEDS_ENABLED" -> if (storageLedsEnabled) 1 else 0
+    "\$_LED_CONTINUOUS_SHOW_STORAGE_ACTIVITY" -> if (ledContinuousStorageActivity) 1 else 0
+    "\$_EXFIL_LEDS_ENABLED" -> if (exfilLedsEnabled) 1 else 0
+    "\$_LED_SHOW_CAPS" -> if (ledShowCaps) 1 else 0
+    "\$_LED_SHOW_NUM" -> if (ledShowNum) 1 else 0
+    "\$_LED_SHOW_SCROLL" -> if (ledShowScroll) 1 else 0
+    "\$_LED_SHOW_STORAGE_ACTIVITY" -> if (ledShowStorageActivity) 1 else 0
     "\$_RANDOM_MIN" -> randomMin
     "\$_RANDOM_MAX" -> randomMax
     "\$_RANDOM_SEED" -> seed
@@ -198,6 +225,19 @@ internal class DuckyScriptVariables(
         }
         jitterMaxMs = value
       }
+      "\$_STORAGE_ACTIVITY_TIMEOUT" -> {
+        if (value !in 0..65535) {
+          throw DuckyVariableException("$name requires a value from 0 to 65535, got $value")
+        }
+        storageActivityTimeout = value
+      }
+      "\$_STORAGE_LEDS_ENABLED" -> storageLedsEnabled = value != 0
+      "\$_LED_CONTINUOUS_SHOW_STORAGE_ACTIVITY" -> ledContinuousStorageActivity = value != 0
+      "\$_EXFIL_LEDS_ENABLED" -> exfilLedsEnabled = value != 0
+      "\$_LED_SHOW_CAPS" -> ledShowCaps = value != 0
+      "\$_LED_SHOW_NUM" -> ledShowNum = value != 0
+      "\$_LED_SHOW_SCROLL" -> ledShowScroll = value != 0
+      "\$_LED_SHOW_STORAGE_ACTIVITY" -> ledShowStorageActivity = value != 0
       "\$_BUTTON_TIMEOUT", "\$_RANDOM_MIN", "\$_RANDOM_MAX", "\$_PAYLOAD_PARSE_SPEED" -> {
         if (value !in 0..65535) {
           throw DuckyVariableException("$name requires a value from 0 to 65535, got $value")
@@ -244,6 +284,7 @@ internal class DuckyScriptVariables(
     )
     private val usbVariables = setOf(
       DuckyScriptHostOs.variable, "\$_CURRENT_VID", "\$_CURRENT_PID", "\$_CURRENT_ATTACKMODE",
+      "\$_STORAGE_ACTIVE",
       "\$_CAPSLOCK_ON", "\$_NUMLOCK_ON", "\$_SCROLLLOCK_ON",
       "\$_SAVED_CAPSLOCK_ON", "\$_SAVED_NUMLOCK_ON", "\$_SAVED_SCROLLLOCK_ON",
       "\$_RECEIVED_HOST_LOCK_LED_REPLY", "\$_HOST_CONFIGURATION_REQUEST_COUNT",
@@ -254,17 +295,17 @@ internal class DuckyScriptVariables(
     val readOnly = (usbVariables - writableUsbVariables) + randomKeySets.keys + randomAsciiSets.keys +
       setOf("\$_RANDOM_INT", "\$_RANDOM_SEED", "\$_RANDOM_UINT16")
     val unavailable = setOf(
-      "\$_STORAGE_LEDS_ENABLED",
-      "\$_LED_CONTINUOUS_SHOW_STORAGE_ACTIVITY",
-      "\$_EXFIL_LEDS_ENABLED", "\$_LED_SHOW_CAPS", "\$_LED_SHOW_NUM", "\$_LED_SHOW_SCROLL",
-      "\$_STORAGE_ACTIVITY_TIMEOUT",
-      "\$_EXFIL_MODE_ENABLED", "\$_LED_SHOW_STORAGE_ACTIVITY", "\$_STORAGE_ACTIVE",
+      "\$_EXFIL_MODE_ENABLED",
     )
     val reserved = readOnly + unavailable + setOf(
       BUTTON_ENABLED, BUTTON_USER_DEFINED, BUTTON_PUSH_RECEIVED, "\$_BUTTON_TIMEOUT",
       "\$_RANDOM_MIN", "\$_RANDOM_MAX", INJECTING_LEDS_ENABLED, SYSTEM_LEDS_ENABLED,
       "\$_PAYLOAD_PARSE_SPEED", DuckyScriptHostOs.variable, "\$_HOST_CONFIGURATION_REQUEST_COUNT",
       "\$_JITTER_ENABLED", "\$_JITTER_MAX",
+      "\$_STORAGE_ACTIVITY_TIMEOUT", "\$_STORAGE_LEDS_ENABLED",
+      "\$_LED_CONTINUOUS_SHOW_STORAGE_ACTIVITY", "\$_EXFIL_LEDS_ENABLED",
+      "\$_LED_SHOW_CAPS", "\$_LED_SHOW_NUM", "\$_LED_SHOW_SCROLL",
+      "\$_LED_SHOW_STORAGE_ACTIVITY",
     )
   }
 }

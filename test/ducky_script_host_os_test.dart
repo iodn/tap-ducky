@@ -11,14 +11,14 @@ DEFAULT_DELAY 30
 DELAY 100
 BUTTON_DEF
   DEFAULT_DELAY 900
-  VAR $lock = $_STORAGE_ACTIVE
+  VAR $lock = $_EXFIL_MODE_ENABLED
   DELAY 800
 END_BUTTON
 DELAY 20
 ''');
     expect(result.totalDelayMs, baseline.totalDelayMs);
     expect(result.estimatedDurationMs, baseline.estimatedDurationMs);
-    expect(result.issues.single.message, contains(r'$_STORAGE_ACTIVE'));
+    expect(result.issues.single.message, contains(r'$_EXFIL_MODE_ENABLED'));
   });
 
   test('variable reference permissions match the editor for all known Hak5 names', () {
@@ -72,11 +72,14 @@ END_IF
   });
 
   test('reports unsupported writes once as errors', () {
-    for (final script in [r'$_STORAGE_ACTIVE = 1', r'VAR $_STORAGE_LEDS_ENABLED = TRUE']) {
+    for (final script in [r'$_EXFIL_MODE_ENABLED = 1', r'VAR $_EXFIL_MODE_ENABLED = TRUE']) {
       final result = validator.validate(script);
       expect(result.issues.single.severity, IssueSeverity.error);
       expect(result.issues.single.message, contains('unavailable in TapDucky'));
     }
+    final readOnly = validator.validate(r'$_STORAGE_ACTIVE = 1');
+    expect(readOnly.issues.single.severity, IssueSeverity.error);
+    expect(readOnly.issues.single.message, contains('read-only'));
   });
 
   test('recognizes the writable button flag and toggle commands', () {
@@ -122,14 +125,14 @@ END_IF
     final result = validator.validate(r'''
 REM $_CAPSLOCK_ON is part of a note
 STRING $_CURRENT_PID
-VAR $count = $_STORAGE_ACTIVE
-IF $_STORAGE_ACTIVE > 0 THEN
+VAR $count = $_EXFIL_MODE_ENABLED
+IF $_EXFIL_MODE_ENABLED > 0 THEN
   DELAY 50
 END_IF
 ''');
     expect(result.hasErrors, isFalse);
     expect(result.issues.single.line, 3);
-    expect(result.issues.single.message, contains(r'$_STORAGE_ACTIVE'));
+    expect(result.issues.single.message, contains(r'$_EXFIL_MODE_ENABLED'));
   });
 
   test('recognizes USB identity, writable ranges, and stored scancodes', () {
