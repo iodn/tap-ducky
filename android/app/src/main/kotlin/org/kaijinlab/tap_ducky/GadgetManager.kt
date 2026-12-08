@@ -21,12 +21,52 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+private const val STORAGE_IMAGE_NAME = "storage.img"
+private const val STORAGE_WORK_IMAGE = "/data/local/tmp/tapducky-storage.img"
+
 class GadgetManager(
   private val context: Context,
   private val log: LogBus,
 ) {
   private val main = Handler(Looper.getMainLooper())
   private val root = RootShell(log)
+  private val storageMasterPath: String
+    get() = File(context.filesDir, STORAGE_IMAGE_NAME).absolutePath
+
+  /** Stage the kernel-writable image copy outside the USB-critical section. */
+  private fun stageStorageWorkImage(): Boolean {
+    val result = root.exec(
+      """
+      set -e
+      if [ ! -f '$STORAGE_WORK_IMAGE' ]; then
+        cp '$storageMasterPath' '$STORAGE_WORK_IMAGE'
+      fi
+      chmod 600 '$STORAGE_WORK_IMAGE' 2>/dev/null || true
+      [ -f '$STORAGE_WORK_IMAGE' ]
+      """.trimIndent(),
+      timeoutSec = 20,
+    )
+    if (!result.ok) {
+      log.logError("attackmode", "Could not stage the storage image: ${result.stderr.trim()}")
+      return false
+    }
+    return true
+  }
+
+  /** Fold target-written data back into the app-private master image. */
+  private fun syncStorageWorkImage() {
+    val result = root.exec(
+      """
+      if [ -f '$STORAGE_WORK_IMAGE' ]; then
+        cp '$STORAGE_WORK_IMAGE' '$storageMasterPath' && rm -f '$STORAGE_WORK_IMAGE'
+      fi
+      """.trimIndent(),
+      timeoutSec = 20,
+    )
+    if (!result.ok) {
+      log.logError("attackmode", "Could not save the storage image: ${result.stderr.trim()}")
+    }
+  }
   private val hostOsObserver = UsbHostOsObserver(root, log, File(context.filesDir, "qualcomm-usb-capture"))
   private val prefs = Prefs(context)
   private val usbDataMarker = java.io.File(context.filesDir, "resume-usb-data")
@@ -49,10 +89,12 @@ class GadgetManager(
   @Volatile private var scriptConfigurationRaw: Int = 0
   @Volatile private var scriptConfigurationBase: Int = 0
   @Volatile private var attackModeDetached = false
+  @Volatile private var attackModeStorage = false
   @Volatile private var attackModeBaseline: AttackModeIdentity? = null
   @Volatile private var attackModeIdentity: AttackModeIdentity? = null
   private var savedAttackModeIdentity: AttackModeIdentity? = null
   private var savedAttackModeDetached = false
+  private var savedAttackModeStorage = false
   @Volatile private var scriptJitterActive: (() -> Boolean)? = null
   @Volatile private var scriptJitterDelay: ((Int) -> Int)? = null
 
@@ -564,6 +606,30 @@ class GadgetManager(
     }
     desiredProfile = profile
     prefs.armed = true
+    if (attackModeStorage || prefs.storageLunAttached) {
+      // A previous run (possibly from a dead process) may have left the
+      // TapDucky mass-storage LUN linked. Remove it before this session.
+      val dir = prefs.pendingGadgetDir ?: prefs.activeGadgetDir
+      val udc = prefs.sharedController ?: prefs.originalStockUdc ?: ""
+      if (dir != null && dir.matches(Regex("[A-Za-z0-9._-]+"))) {
+        val cleanup = root.exec(
+          buildAttackModeStorageScript(
+            dir,
+            udc,
+            storage = false,
+            storageImage = STORAGE_WORK_IMAGE,
+          ),
+          timeoutSec = 30,
+        )
+        if (cleanup.ok || cleanup.stdout.contains("reenumerated:")) {
+          attackModeStorage = false
+          prefs.setStorageLunAttached(false)
+          syncStorageWorkImage()
+        } else {
+          log.logError("attackmode", "Could not detach the storage LUN: ${cleanup.stderr.trim()}")
+        }
+      }
+    }
     if (attackModeIdentity != null) {
       // A previous payload may have ended while a spoofed identity was still
       // applied. Put the session baseline back before the gadget is reused.
@@ -573,6 +639,7 @@ class GadgetManager(
     attackModeBaseline = null
     savedAttackModeIdentity = null
     savedAttackModeDetached = false
+    savedAttackModeStorage = false
     if (attackModeDetached) {
       // A previous payload may have ended while ATTACKMODE OFF left the port
       // disconnected. Reconnect before this session can use the gadget again.
@@ -831,7 +898,45 @@ class GadgetManager(
     statusRef.set(next)
     emit(next)
     releaseHeldInputBestEffort()
-    if (attackModeIdentity != null) {
+    val spoofedIdentity = attackModeIdentity
+    if (attackModeStorage) {
+      // Detaching the LUN needs the gadget unbound. When an identity was
+      // spoofed as well, restore the baseline in the same re-enumeration.
+      val result = if (detachedGadgetDir != null) {
+        root.exec(
+          if (spoofedIdentity != null && attackModeBaseline != null) {
+            buildAttackModeIdentityUsbScript(
+              detachedGadgetDir,
+              detachedUdc,
+              attackModeBaseline!!,
+              storage = false,
+              storageImage = STORAGE_WORK_IMAGE,
+            )
+          } else {
+            buildAttackModeStorageScript(
+              detachedGadgetDir,
+              detachedUdc,
+              storage = false,
+              storageImage = STORAGE_WORK_IMAGE,
+            )
+          },
+          timeoutSec = 30,
+        )
+      } else {
+        null
+      }
+      if (result?.ok == true || result?.stdout?.contains("reenumerated:") == true) {
+        attackModeStorage = false
+        attackModeIdentity = null
+        prefs.setStorageLunAttached(false)
+        syncStorageWorkImage()
+      } else {
+        log.logError(
+          "attackmode",
+          "Could not detach the storage LUN: ${result?.stderr?.trim().orEmpty()}",
+        )
+      }
+    } else if (spoofedIdentity != null) {
       // restoreStockUsb() does not rewrite device descriptors, so put the
       // session baseline back before Android's stock gadget is restored.
       writeAttackModeBaseline(attackModeBaseline, detachedGadgetDir, detachedUdc)
@@ -849,6 +954,7 @@ class GadgetManager(
     attackModeBaseline = null
     savedAttackModeIdentity = null
     savedAttackModeDetached = false
+    savedAttackModeStorage = false
   }
 
   private fun changeStockUsb(udc: String, operation: String): RootShell.ExecResult = root.exec(
@@ -1278,7 +1384,7 @@ class GadgetManager(
    * baseline descriptors. Redundant commands do not re-enumerate the host.
    */
   @Synchronized
-  fun applyAttackModeIdentity(identity: AttackModeIdentity): Boolean {
+  fun applyAttackModeIdentity(identity: AttackModeIdentity, storage: Boolean = false): Boolean {
     if (!prefs.armed) {
       log.logError("attackmode", "Session is not armed")
       return false
@@ -1290,29 +1396,45 @@ class GadgetManager(
     }
     if (!gadgetDir.matches(Regex("[A-Za-z0-9._-]+"))) return false
     val current = attackModeIdentity ?: baseline
-    if (!attackModeDetached && identity == current) {
+    if (!attackModeDetached && identity == current && storage == attackModeStorage) {
       log.log("attackmode", "USB identity is already active")
       return true
     }
+    val image = File(context.filesDir, STORAGE_IMAGE_NAME)
+    if (storage && !StorageImage.ensureFat16(image)) {
+      log.logError("attackmode", "Could not prepare the storage image")
+      return false
+    }
+    if (storage && !stageStorageWorkImage()) return false
     val udc = prefs.sharedController ?: prefs.originalStockUdc ?: ""
     val result = root.exec(
-      buildAttackModeIdentityUsbScript(gadgetDir, udc, identity),
-      timeoutSec = 10,
+      buildAttackModeIdentityUsbScript(
+        gadgetDir,
+        udc,
+        identity,
+        storage = storage,
+        storageImage = if (storage) STORAGE_WORK_IMAGE else "",
+      ),
+      timeoutSec = 30,
     )
-    if (!result.ok) {
+    if (!result.ok && !result.stdout.contains("reenumerated:")) {
       log.logError("attackmode", "Could not apply the USB identity: ${result.stderr.trim()}")
       return false
     }
     attackModeDetached = false
+    attackModeStorage = storage
+    prefs.setStorageLunAttached(storage)
+    if (!storage) syncStorageWorkImage()
     attackModeIdentity = if (identity == baseline) null else identity
     val mechanism = result.stdout.trim().lineSequence().lastOrNull().orEmpty()
     log.log(
       "attackmode",
       String.format(
         Locale.US,
-        "USB identity applied: VID %04x PID %04x (%s)",
+        "USB identity applied: VID %04x PID %04x storage=%s (%s)",
         identity.vid,
         identity.pid,
+        if (storage) "on" else "off",
         mechanism,
       ),
     )
@@ -1326,6 +1448,7 @@ class GadgetManager(
     val baseline = attackModeBaselineIdentity() ?: return false
     savedAttackModeIdentity = attackModeIdentity ?: baseline
     savedAttackModeDetached = attackModeDetached
+    savedAttackModeStorage = attackModeStorage
     log.log("attackmode", "Saved the current USB attack mode")
     return true
   }
@@ -1338,7 +1461,7 @@ class GadgetManager(
       return false
     }
     if (savedAttackModeDetached) return setAttackModeDetached(true)
-    return applyAttackModeIdentity(savedAttackModeIdentity!!)
+    return applyAttackModeIdentity(savedAttackModeIdentity!!, savedAttackModeStorage)
   }
 
   /**

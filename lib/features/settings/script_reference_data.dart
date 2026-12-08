@@ -445,11 +445,13 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
     (
       syntax: 'ATTACKMODE (ATTACK_MODE) mode, VID_xxxx, PID_xxxx, MAN_name, PROD_name, SERIAL_value',
       description:
-          'HID and OFF reconfigure the armed USB session at runtime. Identity '
-          'operands accept 1-4 hex digits, variables, or RANDOM and make the '
-          'host re-enumerate; omitted fields keep the session baseline. '
-          'STORAGE, SERIAL, RNDIS and ECM tokens are accepted but keep HID '
-          'because a phone cannot provide those functions.',
+          'HID and OFF reconfigure the armed USB session at runtime. STORAGE '
+          'and HID STORAGE attach TapDucky\'s private file-backed disk image '
+          'to the target; phone storage is never exposed. Identity operands '
+          'accept 1-4 hex digits, variables, or RANDOM and make the host '
+          're-enumerate; omitted fields keep the session baseline. SERIAL, '
+          'RNDIS and ECM tokens are accepted but keep HID because a phone '
+          'cannot provide those functions.',
     ),
     (
       syntax: 'SAVE_ATTACKMODE / RESTORE_ATTACKMODE',

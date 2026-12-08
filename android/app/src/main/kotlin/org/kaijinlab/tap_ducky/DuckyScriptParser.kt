@@ -2780,8 +2780,8 @@ class DuckyScriptExecutor(
             lineNumber = cmd.lineNumber,
             readVariable = { name -> readUserVariable(name) ?: internalVariables.read(name) },
           )
-          if (!manager.applyAttackModeIdentity(identity)) {
-            throw IllegalStateException("ATTACKMODE HID failed")
+          if (!manager.applyAttackModeIdentity(identity, spec.wantStorage)) {
+            throw IllegalStateException("ATTACKMODE failed")
           }
           if (spec.unsupportedComposite && !spec.wantHid) {
             log.log("attackmode", "Composite ATTACKMODE mode is unavailable; keeping HID")

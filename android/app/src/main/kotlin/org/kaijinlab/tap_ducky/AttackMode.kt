@@ -11,6 +11,7 @@ import kotlin.random.Random
 internal data class AttackModeSpec(
   val wantHid: Boolean = false,
   val wantOff: Boolean = false,
+  val wantStorage: Boolean = false,
   val vid: Int? = null,
   val pid: Int? = null,
   val vidRandom: Boolean = false,
@@ -43,6 +44,7 @@ internal fun parseAttackModeSpec(tokens: List<String>, lineNumber: Int): AttackM
     when {
       token == "HID" -> spec = spec.copy(wantHid = true)
       token == "OFF" -> spec = spec.copy(wantOff = true)
+      token == "STORAGE" -> spec = spec.copy(wantStorage = true)
 
       token.startsWith("VID_") -> {
         val value = raw.substring(4)
@@ -105,7 +107,7 @@ internal fun parseAttackModeSpec(tokens: List<String>, lineNumber: Int): AttackM
         }
       }
 
-      token == "STORAGE" || token == "SERIAL" || token == "RNDIS" ||
+      token == "SERIAL" || token == "RNDIS" ||
         token.startsWith("RNDIS_") || token == "ECM_ETHERNET" ->
         spec = spec.copy(unsupportedComposite = true)
 
@@ -306,6 +308,8 @@ internal fun buildAttackModeIdentityUsbScript(
   udcHint: String,
   identity: AttackModeIdentity,
   reconnect: Boolean = true,
+  storage: Boolean = false,
+  storageImage: String = "",
 ): String {
   val vid = String.format(Locale.US, "0x%04x", identity.vid and 0xFFFF)
   val pid = String.format(Locale.US, "0x%04x", identity.pid and 0xFFFF)
@@ -316,55 +320,133 @@ internal fun buildAttackModeIdentityUsbScript(
     printf '%s\n' ${Configfs.shEscape(identity.product)} > "${'$'}D/product"
     printf '%s\n' ${Configfs.shEscape(identity.serial)} > "${'$'}D/serialnumber"
   """.trimIndent()
-  val toggle = if (!reconnect) {
-    ""
-  } else {
-    """
-    MODE=udc
-    SC="/sys/class/udc/${'$'}U/soft_connect"
-    if [ -n "${'$'}U" ] && [ -e "${'$'}SC" ] && printf disconnect > "${'$'}SC" 2>/dev/null; then
-      MODE=soft
-    fi
-    echo '' > "${'$'}G/UDC"
-    $writes
-    BIND='$udcHint'
-    [ -n "${'$'}BIND" ] || BIND="${'$'}U"
-    [ -n "${'$'}BIND" ] || exit 1
-    TRIES=0
-    while :; do
-      if [ -n "${'$'}(cat "${'$'}G/UDC" 2>/dev/null)" ]; then
-        echo '' > "${'$'}G/UDC"
+  if (!reconnect) {
+    // Descriptor-only update. Link changes need the gadget unbound, so the
+    // storage state is deliberately untouched on this path.
+    return """
+      set -e
+      B=""
+      for base in /config/usb_gadget /sys/kernel/config/usb_gadget; do
+        if [ -d "${'$'}base" ]; then B="${'$'}base"; break; fi
+      done
+      [ -n "${'$'}B" ]
+      G="${'$'}B/$gadgetDir"
+      D="${'$'}G/strings/0x409"
+      if [ ! -d "${'$'}D" ]; then
+        D=${'$'}(ls -d "${'$'}G"/strings/* 2>/dev/null | head -n 1)
       fi
-      if printf '%s' "${'$'}BIND" > "${'$'}G/UDC" 2>/dev/null; then
-        break
-      fi
-      TRIES=$((TRIES + 1))
-      [ "${'$'}TRIES" -lt 5 ] || exit 1
-    done
-    [ "${'$'}(cat "${'$'}G/UDC" 2>/dev/null)" = "${'$'}BIND" ] || exit 1
-    if [ "${'$'}MODE" = "soft" ]; then
-      printf connect > "${'$'}SC" 2>/dev/null || true
-    fi
-    echo "reenumerated:identity:${'$'}BIND"
+      [ -n "${'$'}D" ]
+      $writes
     """.trimIndent()
   }
-  val body = if (reconnect) "" else writes
-  return """
-    set -e
-    B=""
-    for base in /config/usb_gadget /sys/kernel/config/usb_gadget; do
-      if [ -d "${'$'}base" ]; then B="${'$'}base"; break; fi
-    done
-    [ -n "${'$'}B" ]
-    G="${'$'}B/$gadgetDir"
-    U=${'$'}(cat "${'$'}G/UDC" 2>/dev/null || true)
-    [ -n "${'$'}U" ] || U='$udcHint'
+  val body = """
     D="${'$'}G/strings/0x409"
     if [ ! -d "${'$'}D" ]; then
       D=${'$'}(ls -d "${'$'}G"/strings/* 2>/dev/null | head -n 1)
     fi
     [ -n "${'$'}D" ]
-    $toggle
-    $body
+    $writes
+    ${storageLunBlock(storage, storageImage)}
+  """.trimIndent()
+  return buildAttackModeReenumerateScript(gadgetDir, udcHint, "identity", body)
+}
+
+/** Attach or detach the file-backed storage LUN without touching identity. */
+internal fun buildAttackModeStorageScript(
+  gadgetDir: String,
+  udcHint: String,
+  storage: Boolean,
+  storageImage: String = "",
+): String = buildAttackModeReenumerateScript(
+  gadgetDir,
+  udcHint,
+  "storage",
+  storageLunBlock(storage, storageImage),
+)
+
+/**
+ * Configfs mass-storage operations, run while the gadget is unbound. The
+ * function name is TapDucky-specific so Android's stock mass_storage function
+ * and its backing files are never touched.
+ *
+ * The kernel writes the backing file from a workqueue, which SELinux forbids
+ * on the app's private data. The manager stages a working copy under
+ * /data/local/tmp before this script runs and folds it back after the LUN is
+ * closed, keeping the USB-critical section short.
+ */
+private fun storageLunBlock(storage: Boolean, image: String): String {
+  val work = Configfs.shEscape(image)
+  val action = if (storage) {
+    """
+    [ -n $work ] || exit 1
+    [ -f $work ] || exit 1
+    [ -d "${'$'}FS" ] || mkdir "${'$'}FS"
+    printf '1\n' > "${'$'}FS/lun.0/removable"
+    printf '0\n' > "${'$'}FS/lun.0/ro"
+    printf '0\n' > "${'$'}FS/lun.0/cdrom"
+    printf '%s' $work > "${'$'}FS/lun.0/file"
+    if [ ! -L "${'$'}C/mass_storage.tapducky" ]; then
+      ln -s "${'$'}FS" "${'$'}C/mass_storage.tapducky"
+    fi
+    """.trimIndent()
+  } else {
+    """
+    if [ -L "${'$'}C/mass_storage.tapducky" ]; then
+      rm "${'$'}C/mass_storage.tapducky"
+    fi
+    if [ -d "${'$'}FS" ]; then
+      printf '\n' > "${'$'}FS/lun.0/file" 2>/dev/null || true
+    fi
+    """.trimIndent()
+  }
+  return """
+    FS="${'$'}G/functions/mass_storage.tapducky"
+    C=${'$'}(ls -d "${'$'}G"/configs/* 2>/dev/null | head -n 1)
+    [ -n "${'$'}C" ] || exit 1
+    $action
   """.trimIndent()
 }
+
+/** Shared unbind → body → bind-with-retries skeleton for mode changes. */
+private fun buildAttackModeReenumerateScript(
+  gadgetDir: String,
+  udcHint: String,
+  tag: String,
+  body: String,
+): String = """
+  set -e
+  B=""
+  for base in /config/usb_gadget /sys/kernel/config/usb_gadget; do
+    if [ -d "${'$'}base" ]; then B="${'$'}base"; break; fi
+  done
+  [ -n "${'$'}B" ]
+  G="${'$'}B/$gadgetDir"
+  U=${'$'}(cat "${'$'}G/UDC" 2>/dev/null || true)
+  [ -n "${'$'}U" ] || U='$udcHint'
+  MODE=udc
+  SC="/sys/class/udc/${'$'}U/soft_connect"
+  if [ -n "${'$'}U" ] && [ -e "${'$'}SC" ] && printf disconnect > "${'$'}SC" 2>/dev/null; then
+    MODE=soft
+  fi
+  echo '' > "${'$'}G/UDC"
+  $body
+  BIND='$udcHint'
+  [ -n "${'$'}BIND" ] || BIND="${'$'}U"
+  [ -n "${'$'}BIND" ] || exit 1
+  TRIES=0
+  while :; do
+    if [ -n "${'$'}(cat "${'$'}G/UDC" 2>/dev/null)" ]; then
+      echo '' > "${'$'}G/UDC"
+    fi
+    if printf '%s' "${'$'}BIND" > "${'$'}G/UDC" 2>/dev/null; then
+      break
+    fi
+    TRIES=$((TRIES + 1))
+    [ "${'$'}TRIES" -lt 5 ] || exit 1
+  done
+  [ "${'$'}(cat "${'$'}G/UDC" 2>/dev/null)" = "${'$'}BIND" ] || exit 1
+  if [ "${'$'}MODE" = "soft" ]; then
+    printf connect > "${'$'}SC" 2>/dev/null || true
+  fi
+  echo "reenumerated:$tag:${'$'}BIND"
+""".trimIndent()

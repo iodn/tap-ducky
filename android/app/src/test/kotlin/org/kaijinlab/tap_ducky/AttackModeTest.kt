@@ -58,7 +58,13 @@ class AttackModeTest {
   fun acceptsOffAndUnsupportedCompositeModes() {
     val off = parseAttackModeSpec(listOf("OFF"), 1)
     assertTrue(off.wantOff)
-    for (token in listOf("STORAGE", "SERIAL", "RNDIS", "RNDIS_1280", "ECM_ETHERNET")) {
+    val storage = parseAttackModeSpec(listOf("STORAGE"), 1)
+    assertTrue(storage.wantStorage)
+    assertTrue(!storage.unsupportedComposite)
+    val composite = parseAttackModeSpec(listOf("HID", "STORAGE"), 1)
+    assertTrue(composite.wantHid)
+    assertTrue(composite.wantStorage)
+    for (token in listOf("SERIAL", "RNDIS", "RNDIS_1280", "ECM_ETHERNET")) {
       val spec = parseAttackModeSpec(listOf(token), 1)
       assertTrue(token, spec.unsupportedComposite)
     }
@@ -206,6 +212,38 @@ class AttackModeTest {
     val defaults = parseAttackModeIdentitySnapshot("vid=1\npid=2\n")
     assertEquals(AttackModeIdentity(1, 2, "USB Input Device", "USB Input Device", "111111111111"), defaults)
     assertNull(parseAttackModeIdentitySnapshot("man=Only\n"))
+  }
+
+  @Test
+  fun identityScriptCanAttachTheStorageLun() {
+    val identity = AttackModeIdentity(0x339b, 0x201c, "HONOR", "LDY-AN00", "SER")
+    val script = buildAttackModeIdentityUsbScript(
+      "g1",
+      "16751000.usb0",
+      identity,
+      storage = true,
+      storageImage = "/data/local/tmp/tapducky-storage.img",
+    )
+    assertTrue(script.contains("FS=\"\$G/functions/mass_storage.tapducky\""))
+    assertTrue(script.contains("[ -f '/data/local/tmp/tapducky-storage.img' ] || exit 1"))
+    assertTrue(script.contains("printf '%s' '/data/local/tmp/tapducky-storage.img' > \"\$FS/lun.0/file\""))
+    assertTrue(script.contains("printf '1\\n' > \"\$FS/lun.0/removable\""))
+    assertTrue(script.contains("ln -s \"\$FS\" \"\$C/mass_storage.tapducky\""))
+    assertTrue(script.contains("reenumerated:identity:\$BIND"))
+  }
+
+  @Test
+  fun storageScriptCanDetachTheLunWithoutIdentityWrites() {
+    val script = buildAttackModeStorageScript(
+      "g1",
+      "16751000.usb0",
+      storage = false,
+      storageImage = "/data/local/tmp/tapducky-storage.img",
+    )
+    assertTrue(script.contains("rm \"\$C/mass_storage.tapducky\""))
+    assertTrue(script.contains("printf '\\n' > \"\$FS/lun.0/file\""))
+    assertTrue(!script.contains("idVendor"))
+    assertTrue(script.contains("reenumerated:storage:\$BIND"))
   }
 
   private val baseline = AttackModeIdentity(0x046D, 0xC31C, "Logitech", "Keyboard", "123456789012")
