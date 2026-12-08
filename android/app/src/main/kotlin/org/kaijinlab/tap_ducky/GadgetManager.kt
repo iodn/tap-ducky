@@ -1077,6 +1077,23 @@ class GadgetManager(
     return true
   }
 
+  /**
+   * Write one consumer-control report without an automatic release. Used by
+   * GLOBE, which holds the Fn/Globe key while tapping a keyboard key.
+   */
+  fun writeConsumerReport(usage: Int): Boolean {
+    if (!prefs.armed || !statusRef.get().gadgetBound) return false
+    if (!waitForActive(hidActiveGraceMs)) return false
+    val path = prefs.activeMediaDev ?: return false
+    val value = usage and 0x3FF
+    val report = byteArrayOf(
+      0x02,
+      (value and 0xFF).toByte(),
+      ((value shr 8) and 0xFF).toByte(),
+    )
+    return writeHidReport(path, report)
+  }
+
   private fun mediaUsage(code: String): Int? = when (code.uppercase(Locale.US)) {
     // TapDucky media aliases.
     "PLAYPAUSE", "MEDIA_PLAYPAUSE" -> 0xCD

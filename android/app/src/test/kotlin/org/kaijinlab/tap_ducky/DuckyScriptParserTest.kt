@@ -131,7 +131,7 @@ class DuckyScriptParserTest {
   @Test
   fun rejectsUnknownCommandsInsteadOfTypingTheirLastToken() {
     val parser = DuckyScriptParser()
-    for (script in listOf("FOOBAR 1", "//no-space ENTER", "GLOBE a", "CLICK LEFT")) {
+    for (script in listOf("FOOBAR 1", "//no-space ENTER", "KEY A", "CLICK LEFT")) {
       val error = assertThrows(IllegalArgumentException::class.java) { parser.parse(script) }
       assertTrue(script, error.message?.contains("unsupported command") == true)
     }
@@ -473,5 +473,74 @@ class DuckyScriptParserTest {
     assertEquals(listOf("10", "-5", "1"), commands[13].args)
     assertEquals(listOf("DOWN", "3"), commands[14].args)
     assertEquals(CommandType.KEYDOWN, DuckyScriptParser().parse("KEYDOWN ENTER").single().type)
+  }
+
+  @Test
+  fun parsesHostAndLanguageCommands() {
+    val commands = DuckyScriptParser().parse(
+      "GLOBE F5\nSYSRQ r\nALTCHAR 065\nALTSTRING Hello\nALTCODE Hi\n" +
+        "DUCKY_LANG de\nEXFIL 42\nEXFIL_DELAY 10\nID 03EB:2402\n" +
+        "SAVE_ATTACKMODE\nRESTORE_ATTACKMODE\n" +
+        "SAVE_HOST_KEYBOARD_LOCK_STATE\nRESTORE_HOST_KEYBOARD_LOCK_STATE\n" +
+        "WAIT_FOR_CAPS_ON\nWAIT_FOR_NUM_CHANGE\nWAIT_FOR_SCROLL_OFF\n" +
+        "HIDE_PAYLOAD\nRESTORE_PAYLOAD\nRESTART_PAYLOAD\nRESET\n" +
+        "WAIT_FOR_STORAGE_ACTIVITY\nENABLE_SYSTEM_LEDS\nDISABLE_SYSTEM_LEDS\n" +
+        "LED_GREEN\nLED_RED",
+    )
+    assertEquals(
+      listOf(
+        CommandType.GLOBE,
+        CommandType.SYSRQ,
+        CommandType.ALTCHAR,
+        CommandType.ALTSTRING,
+        CommandType.ALTSTRING,
+        CommandType.DUCKY_LANG,
+        CommandType.EXFIL,
+        CommandType.EXFIL_DELAY,
+        CommandType.IDENTITY,
+        CommandType.SAVE_ATTACKMODE,
+        CommandType.RESTORE_ATTACKMODE,
+        CommandType.SAVE_LOCK_STATE,
+        CommandType.RESTORE_LOCK_STATE,
+        CommandType.WAIT_FOR_LOCK_STATE,
+        CommandType.WAIT_FOR_LOCK_STATE,
+        CommandType.WAIT_FOR_LOCK_STATE,
+        CommandType.HIDE_PAYLOAD,
+        CommandType.RESTORE_PAYLOAD,
+        CommandType.RESTART_PAYLOAD,
+        CommandType.RESET_INPUT,
+        CommandType.STORAGE_WAIT,
+        CommandType.SYSTEM_LEDS,
+        CommandType.SYSTEM_LEDS,
+        CommandType.LED_G,
+        CommandType.LED_R,
+      ),
+      commands.map { it.type },
+    )
+    assertEquals(listOf("F5"), commands[0].args)
+    assertEquals(listOf("065"), commands[2].args)
+    assertEquals(listOf("Hello"), commands[3].args)
+    assertEquals(listOf("Hi"), commands[4].args)
+    assertEquals(listOf("de"), commands[5].args)
+    assertEquals(listOf("42"), commands[6].args)
+    assertEquals(listOf("1"), commands[21].args)
+    assertEquals(listOf("0"), commands[22].args)
+  }
+
+  @Test
+  fun extensionBodiesAreSkippedForAnyExtensionName() {
+    val commands = DuckyScriptParser().parse(
+      "EXTENSION THIRD_PARTY\nGLOBE a\nTHIS IS NOT A COMMAND\nEND_EXTENSION\nSTRING kept",
+    )
+    assertEquals(listOf(DuckyCommand(CommandType.STRING, listOf("kept"), 5)), commands)
+  }
+
+  @Test
+  fun duckyLanguageCodesMapToBuiltInLayouts() {
+    assertEquals(KeyboardLayout.LAYOUT_DE, duckyLanguageLayout("de"))
+    assertEquals(KeyboardLayout.LAYOUT_FR, duckyLanguageLayout("fr-FR"))
+    assertEquals(KeyboardLayout.LAYOUT_BR, duckyLanguageLayout("pt-br"))
+    assertEquals(KeyboardLayout.LAYOUT_US, duckyLanguageLayout("en"))
+    assertEquals(KeyboardLayout.LAYOUT_US, duckyLanguageLayout("xx"))
   }
 }

@@ -92,6 +92,11 @@ class DuckyScriptVariablesTest {
     assertEquals(5L, estimator.estimate("KEY_DOWN 0x04"))
     assertEquals(5L, estimator.estimate("MOD_KEY_UP 0x02 0x04"))
     assertEquals(0L, estimator.estimate("MOD_DOWN 0x02"))
+    assertEquals(5L, estimator.estimate("GLOBE F5"))
+    assertEquals(5L, estimator.estimate("SYSRQ r"))
+    assertEquals(10L, estimator.estimate("ALTCHAR 65"))
+    assertEquals(15L, estimator.estimate("ALTSTRING ABC"))
+    assertEquals(0L, estimator.estimate("DUCKY_LANG de"))
   }
 
   @Test

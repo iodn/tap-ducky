@@ -78,7 +78,6 @@ class DuckyScriptHostOsTest {
       "VAR ${DuckyScriptHostOs.variable} = 0",
       "FUNCTION sample(${DuckyScriptHostOs.variable})\nEND_FUNCTION",
       "EXTENSION OS_DETECTION\nREM Missing terminator",
-      "EXTENSION OTHER\nEND_EXTENSION",
     )) {
       assertThrows(script, IllegalArgumentException::class.java) { parser.parse(script) }
     }

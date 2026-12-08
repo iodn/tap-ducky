@@ -8,6 +8,7 @@ import kotlin.random.Random
 internal const val MAX_SCRIPT_REPEATS = 20_000
 private const val MAX_DEFINED_GUARDS = 64
 private const val MAX_REPEAT_EXPANSION_PASSES = 32
+private const val GLOBE_CONSUMER_USAGE = 0x29D
 
 data class DuckyCommand(
   val type: CommandType,
@@ -41,6 +42,25 @@ enum class CommandType {
   RAW_MOD_KEY_DOWN,
   RAW_MOD_KEY_UP,
   MEDIA_KEY,
+  GLOBE,
+  SYSRQ,
+  ALTCHAR,
+  ALTSTRING,
+  DUCKY_LANG,
+  EXFIL,
+  EXFIL_DELAY,
+  IDENTITY,
+  SAVE_ATTACKMODE,
+  RESTORE_ATTACKMODE,
+  SAVE_LOCK_STATE,
+  RESTORE_LOCK_STATE,
+  WAIT_FOR_LOCK_STATE,
+  HIDE_PAYLOAD,
+  RESTORE_PAYLOAD,
+  RESTART_PAYLOAD,
+  RESET_INPUT,
+  SYSTEM_LEDS,
+  STORAGE_WAIT,
   HOLD,
   RELEASE,
   INJECT_MOD,
@@ -234,6 +254,33 @@ internal fun embeddedStringType(keyword: String): CommandType? {
   }
 }
 
+/**
+ * Map a DuckyScript DUCKY_LANG code onto one of TapDucky's built-in layouts.
+ * Unknown codes fall back to US, matching DuckyScript's en-US reset behavior.
+ */
+internal fun duckyLanguageLayout(code: String): Int = when (code.trim().lowercase(Locale.US)) {
+  "en", "en-us", "us" -> KeyboardLayout.LAYOUT_US
+  "de", "de-de" -> KeyboardLayout.LAYOUT_DE
+  "fr", "fr-fr" -> KeyboardLayout.LAYOUT_FR
+  "es", "es-es" -> KeyboardLayout.LAYOUT_ES
+  "it", "it-it" -> KeyboardLayout.LAYOUT_IT
+  "pt", "pt-pt" -> KeyboardLayout.LAYOUT_PT
+  "sv", "sv-se" -> KeyboardLayout.LAYOUT_SV
+  "no", "nb", "nb-no" -> KeyboardLayout.LAYOUT_NO
+  "da", "dk", "da-dk" -> KeyboardLayout.LAYOUT_DK
+  "fi", "fi-fi" -> KeyboardLayout.LAYOUT_FI
+  "ru", "ru-ru" -> KeyboardLayout.LAYOUT_RU
+  "tr", "tr-tr" -> KeyboardLayout.LAYOUT_TR
+  "si", "sl" -> KeyboardLayout.LAYOUT_SI
+  "hr" -> KeyboardLayout.LAYOUT_HR
+  "gb", "en-gb", "uk" -> KeyboardLayout.LAYOUT_GB
+  "ca", "fr-ca" -> KeyboardLayout.LAYOUT_CA
+  "br", "pt-br" -> KeyboardLayout.LAYOUT_BR
+  "be", "nl-be" -> KeyboardLayout.LAYOUT_BE
+  "hu" -> KeyboardLayout.LAYOUT_HU
+  else -> KeyboardLayout.LAYOUT_US
+}
+
 class DuckyScriptParser {
   internal var readsButtonPress = false
     private set
@@ -324,10 +371,9 @@ class DuckyScriptParser {
           continue
         }
         "EXTENSION" -> {
-          val name = trimmed.drop(sourceKeyword.length).trim().uppercase(Locale.US)
-          require(name in DuckyScriptHostOs.extensionNames) {
-            "Line $lineNumber: unsupported extension $name"
-          }
+          // Extension bodies are skipped: OS detection is native and other
+          // extension containers have no loader in this engine. Accept any
+          // name so third-party payloads do not fail outright.
           inOsExtension = true
           blockStart = lineNumber
           continue
@@ -410,10 +456,10 @@ class DuckyScriptParser {
           require(parts.size == 1) { "Line $lineNumber: STOP_PAYLOAD takes no arguments" }
           commands.add(DuckyCommand(CommandType.STOP_PAYLOAD, emptyList(), lineNumber))
         }
-        "LEDOFF", "LEDR", "LEDG" -> {
+        "LEDOFF", "LEDR", "LEDG", "LEDRED", "LEDGREEN" -> {
           val type = when (cmd) {
-            "LEDR" -> CommandType.LED_R
-            "LEDG" -> CommandType.LED_G
+            "LEDR", "LEDRED" -> CommandType.LED_R
+            "LEDG", "LEDGREEN" -> CommandType.LED_G
             else -> CommandType.LED_OFF
           }
           require(parts.size == 1) { "Line $lineNumber: ${type.name} takes no arguments" }
@@ -526,6 +572,87 @@ class DuckyScriptParser {
             DuckyCommand(
               CommandType.MOUSE_SCROLL,
               listOf(direction, kotlin.math.abs(delta).toString()),
+              lineNumber,
+            ),
+          )
+        }
+
+        "GLOBE", "SYSRQ" -> {
+          val key = line.drop(parts[0].length).trim()
+          require(key.isNotEmpty()) { "Line $lineNumber: ${cmdRaw} requires a key" }
+          val type = if (cmd == "GLOBE") CommandType.GLOBE else CommandType.SYSRQ
+          commands.add(DuckyCommand(type, listOf(key), lineNumber))
+        }
+
+        "ALTCHAR" -> {
+          val digits = line.drop(parts[0].length).trim()
+          require(digits.isNotEmpty() && digits.all { it in '0'..'9' }) {
+            "Line $lineNumber: ALTCHAR requires decimal digits"
+          }
+          commands.add(DuckyCommand(CommandType.ALTCHAR, listOf(digits), lineNumber))
+        }
+
+        "ALTSTRING", "ALTCODE" -> {
+          val text = expanded.drop(parts[0].length + 1)
+          require(text.isNotEmpty()) { "Line $lineNumber: ${cmdRaw} requires text" }
+          commands.add(DuckyCommand(CommandType.ALTSTRING, listOf(text), lineNumber))
+        }
+
+        "DUCKYLANG" -> {
+          val code = parts.getOrNull(1)
+          require(code != null) { "Line $lineNumber: DUCKY_LANG requires a layout code" }
+          commands.add(DuckyCommand(CommandType.DUCKY_LANG, listOf(code), lineNumber))
+        }
+
+        "EXFIL" -> {
+          val expression = line.drop(parts[0].length).trim()
+          require(expression.isNotEmpty()) { "Line $lineNumber: EXFIL requires a value" }
+          commands.add(DuckyCommand(CommandType.EXFIL, listOf(expression), lineNumber))
+        }
+
+        "EXFILDELAY" -> {
+          val expression = line.drop(parts[0].length).trim().ifEmpty { "0" }
+          commands.add(DuckyCommand(CommandType.EXFIL_DELAY, listOf(expression), lineNumber))
+        }
+
+        "ID", "BTID", "BLEID" -> {
+          // Identity is applied by the armed USB gadget profile before the
+          // script runs; the in-script line is a DuckyScript no-op.
+          commands.add(DuckyCommand(CommandType.IDENTITY, parts.drop(1), lineNumber))
+        }
+
+        "SAVEATTACKMODE" -> commands.add(DuckyCommand(CommandType.SAVE_ATTACKMODE, emptyList(), lineNumber))
+        "RESTOREATTACKMODE" -> commands.add(DuckyCommand(CommandType.RESTORE_ATTACKMODE, emptyList(), lineNumber))
+        "SAVEHOSTKEYBOARDLOCKSTATE" ->
+          commands.add(DuckyCommand(CommandType.SAVE_LOCK_STATE, emptyList(), lineNumber))
+        "RESTOREHOSTKEYBOARDLOCKSTATE" ->
+          commands.add(DuckyCommand(CommandType.RESTORE_LOCK_STATE, emptyList(), lineNumber))
+
+        "WAITFORCAPSON", "WAITFORCAPSOFF", "WAITFORCAPSCHANGE",
+        "WAITFORNUMON", "WAITFORNUMOFF", "WAITFORNUMCHANGE",
+        "WAITFORSCROLLON", "WAITFORSCROLLOFF", "WAITFORSCROLLCHANGE" -> {
+          commands.add(
+            DuckyCommand(
+              CommandType.WAIT_FOR_LOCK_STATE,
+              listOf(cmd.removePrefix("WAITFOR")),
+              lineNumber,
+            ),
+          )
+        }
+
+        "HIDEPAYLOAD" -> commands.add(DuckyCommand(CommandType.HIDE_PAYLOAD, emptyList(), lineNumber))
+        "RESTOREPAYLOAD" -> commands.add(DuckyCommand(CommandType.RESTORE_PAYLOAD, emptyList(), lineNumber))
+        "RESTARTPAYLOAD" -> commands.add(DuckyCommand(CommandType.RESTART_PAYLOAD, emptyList(), lineNumber))
+        "RESET" -> commands.add(DuckyCommand(CommandType.RESET_INPUT, emptyList(), lineNumber))
+
+        "WAITFORSTORAGEACTIVITY", "WAITFORSTORAGEINACTIVITY" ->
+          commands.add(DuckyCommand(CommandType.STORAGE_WAIT, emptyList(), lineNumber))
+
+        "ENABLESYSTEMLEDS", "DISABLESYSTEMLEDS" -> {
+          commands.add(
+            DuckyCommand(
+              CommandType.SYSTEM_LEDS,
+              listOf(if (cmd == "ENABLESYSTEMLEDS") "1" else "0"),
               lineNumber,
             ),
           )
@@ -1211,6 +1338,7 @@ class DuckyScriptParser {
         CommandType.RAW_KEY_DOWN, CommandType.RAW_KEY_UP,
         CommandType.RAW_MOD_DOWN, CommandType.RAW_MOD_UP,
         CommandType.RAW_MOD_KEY_DOWN, CommandType.RAW_MOD_KEY_UP,
+        CommandType.EXFIL, CommandType.EXFIL_DELAY,
         CommandType.INJECT_VAR, CommandType.RETURN,
         CommandType.IF, CommandType.ELSE_IF, CommandType.WHILE -> command.args
         else -> continue
@@ -1925,6 +2053,10 @@ class DuckyScriptExecutor(
       CommandType.RAW_MOD_KEY_DOWN,
       CommandType.RAW_MOD_KEY_UP,
       CommandType.MEDIA_KEY,
+      CommandType.GLOBE,
+      CommandType.SYSRQ,
+      CommandType.ALTCHAR,
+      CommandType.ALTSTRING,
       CommandType.MOUSE_CLICK,
       CommandType.MOUSE_HOLD,
       CommandType.MOUSE_DRAG,
@@ -2339,6 +2471,101 @@ class DuckyScriptExecutor(
         setExitCode(0)
       }
 
+      CommandType.GLOBE -> {
+        val key = cmd.args.joinToString(" ").trim()
+        manager.writeConsumerReport(GLOBE_CONSUMER_USAGE)
+        try {
+          executeModifierCombo(key)
+        } finally {
+          manager.writeConsumerReport(0)
+        }
+        setExitCode(0)
+      }
+
+      CommandType.SYSRQ -> {
+        val key = cmd.args.joinToString(" ").trim().uppercase(Locale.US)
+        val keyCode = HidSpec.keyCodeFor(key)
+        val held = injectedModifierMask or heldModifierMask
+        val printScreen = HidSpec.keyCodeFor("PRINTSCREEN") ?: 0x46
+        if (keyCode == null) {
+          log.logError("ducky", "SYSRQ unknown key '$key'")
+        } else {
+          manager.writeKeyboardReport(HidSpec.MOD_LEFT_ALT or held, heldKeyCodes.toList())
+          manager.writeKeyboardReport(HidSpec.MOD_LEFT_ALT or held, (heldKeyCodes + printScreen).toList())
+          manager.writeKeyboardReport(
+            HidSpec.MOD_LEFT_ALT or held,
+            (heldKeyCodes + printScreen + keyCode).toList(),
+          )
+        }
+        // SYSRQ releases every hold, including the virtual PrintScreen.
+        heldKeyCodes.clear()
+        heldModifierMask = 0
+        manager.writeKeyboardReport(injectedModifierMask, emptyList())
+        setExitCode(0)
+      }
+
+      CommandType.ALTCHAR -> {
+        altChar(cmd.args.firstOrNull().orEmpty())
+        setExitCode(0)
+      }
+
+      CommandType.ALTSTRING -> {
+        altString(cmd.args.firstOrNull().orEmpty())
+        setExitCode(0)
+      }
+
+      CommandType.DUCKY_LANG -> {
+        val code = cmd.args.firstOrNull().orEmpty()
+        val layout = duckyLanguageLayout(code)
+        manager.setKeyboardLayout(layout)
+        log.log("ducky", "DUCKY_LANG $code -> ${KeyboardLayout.getLayoutName(layout)}")
+        setExitCode(0)
+      }
+
+      CommandType.EXFIL -> {
+        // Android has no /ext loot file; evaluate and surface the value in
+        // the run log so the payload still behaves as written.
+        val value = clampU16(evaluate(cmd.args.first()))
+        log.log("ducky", "EXFIL $value")
+        setExitCode(0)
+      }
+
+      CommandType.EXFIL_DELAY -> {
+        setExitCode(0)
+      }
+
+      CommandType.IDENTITY -> {
+        log.log("ducky", "Identity line ${cmd.args.joinToString(" ")} (applied by gadget profile)")
+        setExitCode(0)
+      }
+
+      CommandType.SAVE_ATTACKMODE, CommandType.RESTORE_ATTACKMODE,
+      CommandType.SAVE_LOCK_STATE, CommandType.RESTORE_LOCK_STATE,
+      CommandType.WAIT_FOR_LOCK_STATE, CommandType.STORAGE_WAIT -> {
+        log.log("ducky", "${cmd.type.name} is a no-op on TapDucky")
+        setExitCode(0)
+      }
+
+      CommandType.HIDE_PAYLOAD, CommandType.RESTORE_PAYLOAD, CommandType.RESTART_PAYLOAD -> {
+        log.log("ducky", "${cmd.type.name} is app-managed and has no USB storage effect")
+        setExitCode(0)
+      }
+
+      CommandType.RESET_INPUT -> {
+        heldKeyCodes.clear()
+        heldModifierMask = 0
+        heldMouseButtonsMask = 0
+        injectedModifierMask = 0
+        manager.writeKeyboardReport(0, emptyList())
+        manager.sendMouseReport(0, 0, 0, 0)
+        setExitCode(0)
+      }
+
+      CommandType.SYSTEM_LEDS -> {
+        setVar(DuckyScriptVariables.SYSTEM_LEDS_ENABLED, (cmd.args.firstOrNull() ?: "0").toIntOrNull() ?: 0)
+        setExitCode(0)
+      }
+
       CommandType.MODIFIER_COMBO -> {
         val line = cmd.args.firstOrNull() ?: ""
         executeModifierCombo(line)
@@ -2640,6 +2867,36 @@ class DuckyScriptExecutor(
       heldModifiers = mask,
       extraKeys = heldKeyCodes.toList(),
     )
+  }
+
+  /**
+   * ALT+numpad decimal input. The reference implementation first checks the
+   * host NumLock LED; until the HID OUT reader lands, this assumes NumLock is
+   * on, which it is on most desktop hosts.
+   */
+  private fun altChar(digits: String) {
+    if (digits.isEmpty()) return
+    val held = injectedModifierMask or heldModifierMask
+    val alt = HidSpec.MOD_LEFT_ALT
+    manager.writeKeyboardReport(alt or held, heldKeyCodes.toList())
+    for (digit in digits) {
+      val keyCode = HidSpec.keyCodeFor("NUMPAD$digit") ?: continue
+      manager.writeKeyboardTapWithMods(
+        alt or held,
+        keyCode,
+        heldModifiers = alt or held,
+        extraKeys = heldKeyCodes.toList(),
+      )
+    }
+    manager.writeKeyboardReport(held, heldKeyCodes.toList())
+  }
+
+  private fun altString(text: String) {
+    for (ch in text) {
+      val value = ch.code
+      if (value < 0x20 || value > 0x7E) continue
+      altChar(value.toString())
+    }
   }
 
   private fun executeModifierCombo(line: String) {
@@ -3169,6 +3426,23 @@ internal class DuckyScriptEstimator(
 
       CommandType.RAW_MOD_DOWN,
       CommandType.RAW_MOD_UP -> {
+        setExitCode(0)
+      }
+
+      CommandType.GLOBE,
+      CommandType.SYSRQ -> {
+        elapsedMs += estimateKeyTapDuration()
+        setExitCode(0)
+      }
+
+      CommandType.ALTCHAR -> {
+        elapsedMs += estimateKeyTapDuration() * (cmd.args.firstOrNull()?.length ?: 0)
+        setExitCode(0)
+      }
+
+      CommandType.ALTSTRING -> {
+        val printable = (cmd.args.firstOrNull() ?: "").count { it.code in 0x20..0x7E }
+        elapsedMs += estimateKeyTapDuration() * printable
         setExitCode(0)
       }
 
