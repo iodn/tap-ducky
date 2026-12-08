@@ -16,9 +16,9 @@ class DuckyScriptVariablesTest {
     val readOnly = DuckyScriptVariables.readOnly
     val unavailable = DuckyScriptVariables.unavailable
     val writable = DuckyScriptVariables.reserved - readOnly - unavailable
-    assertEquals(24, readOnly.size)
+    assertEquals(26, readOnly.size)
     assertEquals(8, writable.size)
-    assertEquals(16, unavailable.size)
+    assertEquals(14, unavailable.size)
     assertEquals(48, DuckyScriptVariables.reserved.size)
 
     for (name in readOnly) {
@@ -33,6 +33,17 @@ class DuckyScriptVariablesTest {
     for (name in unavailable) {
       assertThrows(name, DuckyVariableException::class.java) { variables.read(name) }
       assertThrows(name, DuckyVariableException::class.java) { variables.write(name, 0) }
+    }
+  }
+
+  @Test
+  fun randomAsciiSpecialAndCharUseTheDocumentedSets() {
+    val variables = DuckyScriptVariables({ null }, { null }, seed = 7)
+    val specials = "!@#\$%^&*()"
+    val all = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" + specials
+    repeat(32) {
+      assertTrue(variables.read("\$_RANDOM_ASCII_SPECIAL")!!.toChar() in specials)
+      assertTrue(variables.read("\$_RANDOM_ASCII_CHAR")!!.toChar() in all)
     }
   }
 

@@ -185,6 +185,8 @@ internal class DuckyScriptVariables(
       "\$_RANDOM_ASCII_UPPER_LETTER" to upper,
       "\$_RANDOM_ASCII_LETTER" to lower + upper,
       "\$_RANDOM_ASCII_NUMBER" to digits,
+      "\$_RANDOM_ASCII_SPECIAL" to special,
+      "\$_RANDOM_ASCII_CHAR" to lower + upper + digits + special,
     )
     private val randomKeySets = mapOf(
       "\$_RANDOM_LOWER_LETTER_KEYCODE" to lower,
@@ -210,7 +212,6 @@ internal class DuckyScriptVariables(
       "\$_STORAGE_ACTIVITY_TIMEOUT",
       "\$_EXFIL_MODE_ENABLED", "\$_HOST_CONFIGURATION_REQUEST_COUNT",
       "\$_LED_SHOW_STORAGE_ACTIVITY", "\$_PAYLOAD_PARSE_SPEED", "\$_STORAGE_ACTIVE",
-      "\$_RANDOM_ASCII_SPECIAL", "\$_RANDOM_ASCII_CHAR",
     )
     val reserved = readOnly + unavailable + setOf(
       BUTTON_ENABLED, BUTTON_USER_DEFINED, BUTTON_PUSH_RECEIVED, "\$_BUTTON_TIMEOUT",
