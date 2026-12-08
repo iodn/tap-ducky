@@ -8,6 +8,7 @@ import kotlin.random.Random
 internal const val MAX_SCRIPT_REPEATS = 20_000
 private const val MAX_DEFINED_GUARDS = 64
 private const val MAX_REPEAT_EXPANSION_PASSES = 32
+private const val MAX_PAYLOAD_RESTARTS = 1000
 private const val GLOBE_CONSUMER_USAGE = 0x29D
 
 data class DuckyCommand(
@@ -1532,6 +1533,7 @@ class DuckyScriptExecutor(
 
   private class ReturnSignal(val value: Int) : RuntimeException()
   private class CancelSignal : RuntimeException()
+  private class RestartSignal : RuntimeException()
   private class ButtonPromptFailure(message: String) : RuntimeException(message)
 
   private var totalSteps = 0
@@ -1542,6 +1544,50 @@ class DuckyScriptExecutor(
   private val timing = TimingController(delayMultiplier) { log.log("ducky", it) }
 
   fun execute(script: String) {
+    var restarts = 0
+    while (true) {
+      try {
+        executeOnce(script)
+        return
+      } catch (_: RestartSignal) {
+        restarts++
+        if (restarts > MAX_PAYLOAD_RESTARTS) {
+          log.logError("ducky", "RESTART_PAYLOAD limit reached ($MAX_PAYLOAD_RESTARTS)")
+          throw IllegalStateException("RESTART_PAYLOAD limit reached")
+        }
+        log.log("ducky", "RESTART_PAYLOAD (restart $restarts)")
+        resetForRestart()
+      }
+    }
+  }
+
+  private fun resetForRestart() {
+    globalVariables.clear()
+    globalVariables["$?"] = 0
+    localScopes.clear()
+    functions.clear()
+    heldKeyCodes.clear()
+    heldModifierMask = 0
+    heldMouseButtonsMask = 0
+    injectedModifierMask = 0
+    defaultDelay = 0
+    defaultStringDelay = 0
+    pendingStringDelay = null
+    scriptButtonRegistered = false
+    buttonBody = null
+    callDepth = 0
+    currentLine = null
+    internalVariables.resetForRestart()
+    try {
+      manager.writeKeyboardReport(0, emptyList())
+      manager.sendMouseReport(0, 0, 0, 0)
+    } catch (_: Throwable) {
+      // The session may have been disarmed while restarting; the next
+      // command reports the real HID state.
+    }
+  }
+
+  private fun executeOnce(script: String) {
     if (!globalVariables.containsKey("$?")) globalVariables["$?"] = 0
     val parser = DuckyScriptParser()
     val commands = parser.parse(script)
@@ -1602,6 +1648,8 @@ class DuckyScriptExecutor(
       setVar("$?", e.value)
     } catch (_: StopPayloadSignal) {
       setExitCode(0)
+    } catch (e: RestartSignal) {
+      throw e
     } catch (e: Exception) {
       log.logError("ducky", "Execution failed: ${e.message}")
       val inputReleased = manager.releaseHeldInputBestEffort()
@@ -1721,6 +1769,8 @@ class DuckyScriptExecutor(
           } catch (e: ReturnSignal) {
             throw e
           } catch (e: StopPayloadSignal) {
+            throw e
+          } catch (e: RestartSignal) {
             throw e
           } catch (e: Exception) {
             if (catchIndex != null) {
@@ -2577,10 +2627,12 @@ class DuckyScriptExecutor(
         setExitCode(0)
       }
 
-      CommandType.HIDE_PAYLOAD, CommandType.RESTORE_PAYLOAD, CommandType.RESTART_PAYLOAD -> {
+      CommandType.HIDE_PAYLOAD, CommandType.RESTORE_PAYLOAD -> {
         log.log("ducky", "${cmd.type.name} is app-managed and has no USB storage effect")
         setExitCode(0)
       }
+
+      CommandType.RESTART_PAYLOAD -> throw RestartSignal()
 
       CommandType.RESET_INPUT -> {
         heldKeyCodes.clear()

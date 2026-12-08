@@ -93,6 +93,21 @@ internal class DuckyScriptVariables(
     buttonInputClosed = true
   }
 
+  /** Runtime-state reset used by RESTART_PAYLOAD. */
+  @Synchronized fun resetForRestart() {
+    buttonPressed = false
+    buttonEnabled = true
+    buttonInputClosed = false
+    buttonDefined = false
+    buttonCallbackEnabled = false
+    buttonCallbackPending = false
+    buttonCallbackRunning = false
+    buttonTimeoutMs = 1000
+    lastButtonPressMs = null
+    injectingLedsEnabled = true
+    systemLedsEnabled = true
+  }
+
   @Synchronized fun read(name: String): Int? = when (name) {
     BUTTON_ENABLED -> if (buttonEnabled) 1 else 0
     BUTTON_USER_DEFINED -> if (buttonCallbackEnabled) 1 else 0
