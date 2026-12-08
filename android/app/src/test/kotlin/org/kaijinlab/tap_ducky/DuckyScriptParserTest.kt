@@ -604,4 +604,39 @@ class DuckyScriptParserTest {
     )
     assertEquals(listOf(DuckyCommand(CommandType.STRING, listOf("A"), 5)), stray)
   }
+
+  @Test
+  fun legacyDuckyScriptOnePayloadStillParses() {
+    val commands = DuckyScriptParser().parse(
+      "REM DuckyScript 1.0 sample\n" +
+        "DELAY 500\n" +
+        "GUI r\n" +
+        "DELAY 500\n" +
+        "STRING notepad\n" +
+        "ENTER\n" +
+        "DELAY 500\n" +
+        "STRING Hello, world! 123\n" +
+        "CTRL S\n" +
+        "ALT F4\n" +
+        "REPEAT 2",
+    )
+    assertEquals(
+      listOf(
+        CommandType.DELAY,
+        CommandType.MODIFIER_COMBO,
+        CommandType.DELAY,
+        CommandType.STRING,
+        CommandType.ENTER,
+        CommandType.DELAY,
+        CommandType.STRING,
+        CommandType.MODIFIER_COMBO,
+        CommandType.MODIFIER_COMBO,
+        CommandType.REPEAT,
+      ),
+      commands.map { it.type },
+    )
+    assertEquals(listOf("notepad"), commands[3].args)
+    assertEquals(listOf("Hello, world! 123"), commands[6].args)
+    assertEquals(listOf("2"), commands.last().args)
+  }
 }
