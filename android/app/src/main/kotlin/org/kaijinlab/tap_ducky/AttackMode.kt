@@ -2,6 +2,7 @@ package org.kaijinlab.tap_ducky
 
 import java.util.Locale
 import kotlin.random.Random
+import org.json.JSONObject
 
 /**
  * Validated ATTACKMODE operands. The runtime keeps the same shape as the
@@ -185,6 +186,31 @@ data class AttackModeIdentity(
   val serial: String,
 )
 
+/** Serialize the session baseline so a new process can undo a spoof. */
+internal fun AttackModeIdentity.toJsonString(): String = JSONObject()
+  .put("vid", vid)
+  .put("pid", pid)
+  .put("manufacturer", manufacturer)
+  .put("product", product)
+  .put("serial", serial)
+  .toString()
+
+internal fun parseAttackModeIdentityJson(raw: String?): AttackModeIdentity? {
+  if (raw.isNullOrBlank()) return null
+  return try {
+    val json = JSONObject(raw)
+    AttackModeIdentity(
+      vid = json.getInt("vid"),
+      pid = json.getInt("pid"),
+      manufacturer = json.getString("manufacturer"),
+      product = json.getString("product"),
+      serial = json.getString("serial"),
+    )
+  } catch (_: Exception) {
+    null
+  }
+}
+
 /**
  * Resolve one ATTACKMODE identity against the session baseline.
  *
@@ -337,6 +363,7 @@ internal fun buildAttackModeIdentityUsbScript(
       fi
       [ -n "${'$'}D" ]
       $writes
+      echo baseline_written
     """.trimIndent()
   }
   val body = """

@@ -118,6 +118,24 @@ class Prefs(context: Context) {
     sp.edit().putBoolean(KEY_ATTACKMODE_DETACHED, detached).apply()
   }
 
+  /** True while an ATTACKMODE identity spoof may still be applied. */
+  val attackModeSpoofActive: Boolean
+    get() = sp.getBoolean(KEY_ATTACKMODE_SPOOF_ACTIVE, false)
+
+  /** Serialized session baseline needed to undo a persisted spoof. */
+  val attackModeSpoofBaseline: String?
+    get() = sp.getString(KEY_ATTACKMODE_SPOOF_BASELINE, null)
+
+  fun setAttackModeSpoof(active: Boolean, baselineJson: String?) {
+    val editor = sp.edit().putBoolean(KEY_ATTACKMODE_SPOOF_ACTIVE, active)
+    if (baselineJson != null) {
+      editor.putString(KEY_ATTACKMODE_SPOOF_BASELINE, baselineJson)
+    } else {
+      editor.remove(KEY_ATTACKMODE_SPOOF_BASELINE)
+    }
+    editor.apply()
+  }
+
   val pendingSeparateGadget: Boolean
     get() = sp.getBoolean(KEY_PENDING_SEPARATE_GADGET, false)
 
@@ -317,6 +335,8 @@ class Prefs(context: Context) {
     private const val KEY_SHARED_CONTROLLER = "shared_controller"
     private const val KEY_STORAGE_LUN_ATTACHED = "storage_lun_attached"
     private const val KEY_ATTACKMODE_DETACHED = "attackmode_detached"
+    private const val KEY_ATTACKMODE_SPOOF_ACTIVE = "attackmode_spoof_active"
+    private const val KEY_ATTACKMODE_SPOOF_BASELINE = "attackmode_spoof_baseline"
     private const val KEY_ORIGINAL_STOCK_UDC = "original_stock_udc"
     private const val KEY_ORIGINAL_STOCK_LAYOUT = "original_stock_layout"
     private const val KEY_ACTIVE_ROLE_TYPE = "active_role_type"

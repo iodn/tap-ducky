@@ -249,5 +249,13 @@ class AttackModeTest {
     assertTrue(script.contains("reenumerated:storage:\$BIND"))
   }
 
+  @Test
+  fun identityJsonRoundTripsForPersistedRecovery() {
+    val identity = AttackModeIdentity(0x1234, 0x5678, "Acme Corp", "Key board", "SER 1")
+    assertEquals(identity, parseAttackModeIdentityJson(identity.toJsonString()))
+    assertNull(parseAttackModeIdentityJson(null))
+    assertNull(parseAttackModeIdentityJson("{"))
+  }
+
   private val baseline = AttackModeIdentity(0x046D, 0xC31C, "Logitech", "Keyboard", "123456789012")
 }

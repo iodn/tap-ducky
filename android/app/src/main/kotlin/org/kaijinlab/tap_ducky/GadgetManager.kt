@@ -254,6 +254,9 @@ class GadgetManager(
       prepareAttempted = true
     }
     lifecycleExecutor.execute { refreshAndEmitStatus() }
+    if (prefs.attackModeSpoofActive) {
+      lifecycleExecutor.execute { restorePersistedAttackModeState() }
+    }
   }
 
   fun attachStatusSink(sink: EventChannel.EventSink) {
@@ -662,8 +665,13 @@ class GadgetManager(
     if (attackModeIdentity != null) {
       // A previous payload may have ended while a spoofed identity was still
       // applied. Put the session baseline back before the gadget is reused.
-      writeAttackModeBaseline(attackModeBaseline)
+      if (writeAttackModeBaseline(attackModeBaseline)) {
+        prefs.setAttackModeSpoof(false, null)
+      }
       attackModeIdentity = null
+    }
+    if (prefs.attackModeSpoofActive) {
+      restorePersistedAttackModeState()
     }
     attackModeBaseline = null
     savedAttackModeIdentity = null
@@ -930,16 +938,23 @@ class GadgetManager(
     setExfilReflectionEnabled(false)
     releaseHeldInputBestEffort()
     val spoofedIdentity = attackModeIdentity
+    val persistedBaseline = if (prefs.attackModeSpoofActive) {
+      parseAttackModeIdentityJson(prefs.attackModeSpoofBaseline)
+    } else {
+      null
+    }
+    val restoreBaseline = attackModeBaseline ?: persistedBaseline
+    val spoofed = spoofedIdentity != null || prefs.attackModeSpoofActive
     if (attackModeStorage || prefs.storageLunAttached) {
       // Detaching the LUN needs the gadget unbound. When an identity was
       // spoofed as well, restore the baseline in the same re-enumeration.
       val result = if (detachedGadgetDir != null) {
         root.exec(
-          if (spoofedIdentity != null && attackModeBaseline != null) {
+          if (spoofed && restoreBaseline != null) {
             buildAttackModeIdentityUsbScript(
               detachedGadgetDir,
               detachedUdc,
-              attackModeBaseline!!,
+              restoreBaseline,
               storage = false,
               storageImage = STORAGE_WORK_IMAGE,
             )
@@ -960,6 +975,7 @@ class GadgetManager(
         attackModeStorage = false
         attackModeIdentity = null
         prefs.setStorageLunAttached(false)
+        prefs.setAttackModeSpoof(false, null)
         syncStorageWorkImage()
       } else {
         log.logError(
@@ -967,10 +983,17 @@ class GadgetManager(
           "Could not detach the storage LUN: ${result?.stderr?.trim().orEmpty()}",
         )
       }
-    } else if (spoofedIdentity != null) {
+    } else if (spoofed) {
       // restoreStockUsb() does not rewrite device descriptors, so put the
       // session baseline back before Android's stock gadget is restored.
-      writeAttackModeBaseline(attackModeBaseline, detachedGadgetDir, detachedUdc)
+      if (restoreBaseline != null) {
+        if (writeAttackModeBaseline(restoreBaseline, detachedGadgetDir, detachedUdc)) {
+          prefs.setAttackModeSpoof(false, null)
+        }
+      } else {
+        log.logError("attackmode", "Persisted identity baseline is unreadable; clearing it")
+        prefs.setAttackModeSpoof(false, null)
+      }
       attackModeIdentity = null
     }
     try {
@@ -1534,14 +1557,39 @@ class GadgetManager(
     if (!gadgetDir.matches(Regex("[A-Za-z0-9._-]+"))) return false
     val result = root.exec(
       buildAttackModeIdentityUsbScript(gadgetDir, udc, baseline, reconnect = false),
-      timeoutSec = 10,
+      timeoutSec = 20,
     )
-    if (!result.ok) {
+    if (!result.ok && !result.stdout.contains("baseline_written")) {
       log.logError("attackmode", "Could not restore the USB baseline identity: ${result.stderr.trim()}")
       return false
     }
     log.log("attackmode", "Restored the USB baseline identity")
     return true
+  }
+
+  /**
+   * Undo an identity spoof left by a previous process. The session baseline
+   * is persisted when a spoof is applied, so a new process can restore the
+   * descriptors without re-enumerating the USB connection.
+   */
+  @Synchronized
+  private fun restorePersistedAttackModeState(): Boolean {
+    if (!prefs.attackModeSpoofActive) return true
+    val baseline = parseAttackModeIdentityJson(prefs.attackModeSpoofBaseline)
+    if (baseline == null) {
+      log.logError("attackmode", "Persisted identity baseline is unreadable; clearing it")
+      prefs.setAttackModeSpoof(false, null)
+      return false
+    }
+    val dir = prefs.pendingGadgetDir ?: prefs.activeGadgetDir
+    val udc = prefs.sharedController ?: prefs.originalStockUdc ?: ""
+    if (dir == null || !dir.matches(Regex("[A-Za-z0-9._-]+"))) {
+      log.logError("attackmode", "No prepared gadget is available to restore the identity")
+      return false
+    }
+    val restored = writeAttackModeBaseline(baseline, dir, udc)
+    if (restored) prefs.setAttackModeSpoof(false, null)
+    return restored
   }
 
   /**
@@ -1592,7 +1640,13 @@ class GadgetManager(
     prefs.setAttackModeDetached(false)
     prefs.setStorageLunAttached(storage)
     if (!storage) syncStorageWorkImage()
-    attackModeIdentity = if (identity == baseline) null else identity
+    if (identity == baseline) {
+      attackModeIdentity = null
+      prefs.setAttackModeSpoof(false, null)
+    } else {
+      attackModeIdentity = identity
+      prefs.setAttackModeSpoof(true, baseline.toJsonString())
+    }
     val mechanism = result.stdout.trim().lineSequence().lastOrNull().orEmpty()
     log.log(
       "attackmode",
