@@ -54,6 +54,28 @@ class MainActivity : FlutterActivity() {
         "checkSupport" -> runAsync(result) { manager.checkSupport() }
         "listUdcs" -> runAsync(result) { manager.listUdcs() }
         "getStatus" -> runAsync(result) { manager.getStatusSnapshot().toMap() }
+        "getStorageOverview" -> {
+          val limit = call.argument<Int>("limit") ?: 2_000
+          runAsync(result) { manager.storageOverview(limit) }
+        }
+        "exportStorageFile" -> {
+          val path = call.argument<String>("path").orEmpty()
+          runAsync(result) { manager.exportStorageFile(path) }
+        }
+        "resetStorageImage" -> runAsync(result) { manager.resetStorageImage() }
+        "setStorageImageSize" -> {
+          val args = call.arguments as? Map<*, *> ?: emptyMap<String, Any>()
+          val sizeBytes = (args["sizeBytes"] as? Number)?.toLong()
+          runAsync(result) {
+            if (sizeBytes == null) false else manager.setStorageImageSize(sizeBytes)
+          }
+        }
+        "getLootOverview" -> {
+          val limit = call.argument<Int>("previewLimit") ?: 4_096
+          runAsync(result) { manager.lootOverview(limit) }
+        }
+        "exportLoot" -> runAsync(result) { manager.exportLoot() }
+        "clearLoot" -> runAsync(result) { manager.clearLoot() }
         "isHostAttached" -> runAsync(result) { manager.isHostAttached() }
         "getDiagnostics" -> runAsync(result) { manager.getDiagnostics() }
         "setKeyboardLayout" -> {

@@ -16,6 +16,7 @@ import '../features/schedule/schedule_screen.dart';
 import '../features/settings/advanced_settings_screen.dart';
 import '../features/settings/app_updates_screen.dart';
 import '../features/settings/settings_screen.dart';
+import '../features/storage/storage_loot_screen.dart';
 import '../widgets/app_shell.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
@@ -157,6 +158,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         name: DeviceRoute.name,
         pageBuilder: (context, state) => const MaterialPage(child: DeviceScreen()),
       ),
+      GoRoute(
+        path: const StorageLootRoute().location,
+        name: StorageLootRoute.name,
+        pageBuilder: (context, state) =>
+            const MaterialPage(child: StorageLootScreen()),
+      ),
     ],
   );
 });
@@ -239,4 +246,9 @@ class LogDetailRoute extends AppRoute {
 class DeviceRoute extends AppRoute {
   const DeviceRoute() : super('/device');
   static const name = 'device';
+}
+
+class StorageLootRoute extends AppRoute {
+  const StorageLootRoute() : super('/storage-loot');
+  static const name = 'storage_loot';
 }

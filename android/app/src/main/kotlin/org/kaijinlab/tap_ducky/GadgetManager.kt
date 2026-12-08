@@ -12,7 +12,9 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import io.flutter.plugin.common.EventChannel
 import java.io.File
+import java.text.SimpleDateFormat
 import java.util.ArrayList
+import java.util.Date
 import java.util.LinkedHashMap
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
@@ -54,7 +56,8 @@ class GadgetManager(
       WORK='$STORAGE_WORK_IMAGE'
       MASTER='$storageMasterPath'
       VALID=0
-      if [ -f "${'$'}WORK" ] && [ "${'$'}(wc -c < "${'$'}WORK")" = "${'$'}(wc -c < "${'$'}MASTER")" ] &&
+      if [ -f "${'$'}WORK" ] && [ ! "${'$'}MASTER" -nt "${'$'}WORK" ] &&
+        [ "${'$'}(wc -c < "${'$'}WORK")" = "${'$'}(wc -c < "${'$'}MASTER")" ] &&
         dd if="${'$'}WORK" bs=1 skip=54 count=8 2>/dev/null | grep -q FAT16; then
         VALID=1
       fi
@@ -77,20 +80,271 @@ class GadgetManager(
 
   /** Fold target-written data back into the app-private master image. */
   private fun syncStorageWorkImage() {
-    val result = root.exec(
-      """
-      if [ -f '$STORAGE_WORK_IMAGE' ]; then
-        cp '$STORAGE_WORK_IMAGE' '$storageMasterPath.tmp' &&
-          mv '$storageMasterPath.tmp' '$storageMasterPath' &&
-          rm -f '$STORAGE_WORK_IMAGE'
-      fi
-      """.trimIndent(),
-      timeoutSec = 20,
-    )
+    val uid = android.os.Process.myUid()
+    val result = synchronized(storageImageLock) {
+      root.exec(
+        """
+        if [ -f '$STORAGE_WORK_IMAGE' ]; then
+          cp '$STORAGE_WORK_IMAGE' '$storageMasterPath.tmp' &&
+            chown $uid:$uid '$storageMasterPath.tmp' &&
+            chmod 600 '$storageMasterPath.tmp' &&
+            mv '$storageMasterPath.tmp' '$storageMasterPath' &&
+            rm -f '$STORAGE_WORK_IMAGE'
+        fi
+        """.trimIndent(),
+        timeoutSec = 20,
+      )
+    }
     if (!result.ok) {
       log.logError("attackmode", "Could not save the storage image: ${result.stderr.trim()}")
     }
   }
+
+  /**
+   * The master image must stay readable and writable by the app. The root
+   * staging path copies it back as root, which would otherwise lock the app
+   * (and the storage/loot screen) out of its own image after a STORAGE run.
+   */
+  private fun ensureStorageImageOwnership(): Boolean {
+    val image = File(context.filesDir, STORAGE_IMAGE_NAME)
+    if (!image.exists() || (image.canRead() && image.canWrite())) return true
+    val uid = android.os.Process.myUid()
+    val result = root.exec(
+      "chown $uid:$uid '${image.absolutePath}' && chmod 600 '${image.absolutePath}'",
+      timeoutSec = 5,
+      logOutput = false,
+    )
+    if (!result.ok) {
+      log.logError("storage", "Could not repair storage image ownership: ${result.stderr.trim()}")
+    }
+    return result.ok
+  }
+
+  /**
+   * Read-only overview of the app-managed mass-storage image for the
+   * storage/loot screen. The image master is only current while the LUN is
+   * detached; [attached] lets the UI explain that host writes are folded back
+   * when the session detaches.
+   */
+  fun storageOverview(limit: Int = 2_000): Map<String, Any?> {
+    val image = File(context.filesDir, STORAGE_IMAGE_NAME)
+    val attached = attackModeStorage || prefs.storageLunAttached
+    val executionActive = synchronized(executionLock) { activeExecutionId != null }
+    val overview = LinkedHashMap<String, Any?>()
+    overview["exists"] = image.isFile
+    overview["attached"] = attached
+    overview["executionActive"] = executionActive
+    overview["path"] = image.absolutePath
+    overview["configuredSizeBytes"] = prefs.storageImageSizeBytes
+    synchronized(storageImageLock) {
+      if (!image.isFile) return overview
+      if (!ensureStorageImageOwnership()) {
+        overview["readable"] = false
+        return overview
+      }
+
+      val listing = Fat16Image.open(image)?.list(limit.coerceIn(1, 2_000))
+      if (listing == null) {
+        overview["readable"] = false
+        return overview
+      }
+      overview["readable"] = true
+      overview["totalBytes"] = listing.totalBytes
+      overview["usedBytes"] = listing.usedBytes
+      overview["freeBytes"] = listing.freeBytes
+      overview["fileCount"] = listing.fileCount
+      overview["directoryCount"] = listing.directoryCount
+      overview["truncated"] = listing.truncated
+      overview["entries"] = listing.entries.map { entry ->
+        linkedMapOf<String, Any?>(
+          "name" to entry.name,
+          "path" to entry.path,
+          "sizeBytes" to entry.sizeBytes,
+          "directory" to entry.directory,
+          "modifiedEpochMs" to entry.modifiedEpochMs,
+        )
+      }
+      return overview
+    }
+  }
+
+  /** Copy a file listed by [storageOverview] into the app cache for sharing. */
+  fun exportStorageFile(relativePath: String): String? {
+    if (relativePath.isBlank()) return null
+    val image = File(context.filesDir, STORAGE_IMAGE_NAME)
+    synchronized(storageImageLock) {
+      if (!image.isFile) return null
+      if (!ensureStorageImageOwnership()) return null
+      val reader = Fat16Image.open(image) ?: return null
+      val listing = reader.list() ?: return null
+      val normalized = relativePath.replace('\\', '/').trimStart('/')
+      val entry = listing.entries.firstOrNull {
+        !it.directory && it.path.equals(normalized, ignoreCase = true)
+      } ?: return null
+      val target = uniqueExportFile(exportDirectory("storage"), sanitizeExportName(entry.name))
+      if (!reader.export(entry, target)) {
+        log.logError("storage", "Could not export ${entry.path}")
+        return null
+      }
+      log.log("storage", "Exported ${entry.path} to ${target.absolutePath}")
+      return target.absolutePath
+    }
+  }
+
+  /**
+   * Recreate the storage image as an empty FAT16 volume. Refused while the
+   * LUN is attached or a script is running, because the host may be writing
+   * the working copy or a payload may be about to stage it.
+   */
+  @Synchronized
+  fun resetStorageImage(): Boolean {
+    synchronized(storageImageLock) {
+      if (attackModeStorage || prefs.storageLunAttached) {
+        log.logError("storage", "Cannot format the image while the storage LUN is attached")
+        return false
+      }
+      if (synchronized(executionLock) { activeExecutionId != null }) {
+        log.logError("storage", "Cannot format the image while a script is running")
+        return false
+      }
+      if (!ensureStorageImageOwnership()) {
+        log.logError("storage", "Could not access the storage image")
+        return false
+      }
+      val image = File(context.filesDir, STORAGE_IMAGE_NAME)
+      val sizeBytes = prefs.storageImageSizeBytes
+      val formatted = StorageImage.formatFat16(image, sizeBytes)
+      if (formatted) {
+        // A work copy left behind by an interrupted detach would otherwise be
+        // reused by the next STORAGE run and resurrect the erased files.
+        val cleanup =
+          root.exec("rm -f '$STORAGE_WORK_IMAGE'", timeoutSec = 5, logOutput = false)
+        if (!cleanup.ok) {
+          log.logError(
+            "storage",
+            "Could not remove the stale work image: ${cleanup.stderr.trim()}",
+          )
+        }
+        log.log("storage", "Formatted the storage image ($sizeBytes bytes)")
+      } else {
+        log.logError("storage", "Could not format the storage image")
+      }
+      return formatted
+    }
+  }
+
+  /** Persist the image size used by the next create or format. */
+  @Synchronized
+  fun setStorageImageSize(sizeBytes: Long): Boolean {
+    if (sizeBytes < StorageImage.MIN_SIZE_BYTES || sizeBytes > StorageImage.MAX_SIZE_BYTES) {
+      log.logError("storage", "Unsupported storage image size: $sizeBytes bytes")
+      return false
+    }
+    prefs.storageImageSizeBytes = sizeBytes
+    log.log("storage", "Storage image size set to $sizeBytes bytes")
+    return true
+  }
+
+  /**
+   * Current loot file plus a bounded preview. EXFIL appends 16-bit little-endian
+   * values and keystroke reflection appends packed lock bits, so the UI offers
+   * raw hex, ASCII and UTF-16LE views.
+   */
+  fun lootOverview(previewLimit: Int = 4_096): Map<String, Any?> {
+    val file = File(context.filesDir, "loot.bin")
+    val limit = previewLimit.coerceIn(0, 64 * 1024)
+    val exists = file.isFile
+    var preview = ByteArray(0)
+    if (exists && limit > 0) {
+      try {
+        file.inputStream().use { input ->
+          val buffer = ByteArray(limit)
+          var total = 0
+          while (total < limit) {
+            val read = input.read(buffer, total, limit - total)
+            if (read < 0) break
+            total += read
+          }
+          preview = buffer.copyOf(total)
+        }
+      } catch (e: Exception) {
+        log.logError("exfil", "Could not read loot.bin: ${e.message}")
+      }
+    }
+    val size = if (exists) file.length() else 0L
+    return linkedMapOf(
+      "exists" to exists,
+      "path" to file.absolutePath,
+      "sizeBytes" to size,
+      "modifiedEpochMs" to if (exists) file.lastModified() else null,
+      "preview" to preview,
+      "previewTruncated" to (size > preview.size),
+      "reflectionActive" to
+        (exfilReflectionProcess != null || exfilReflectionThread?.isAlive == true),
+    )
+  }
+
+  /** Copy loot.bin into the app cache for sharing and return its path. */
+  fun exportLoot(): String? {
+    val source = File(context.filesDir, "loot.bin")
+    if (!source.isFile) return null
+    val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+    val target = uniqueExportFile(exportDirectory("loot"), "loot-$stamp.bin")
+    return try {
+      source.copyTo(target, overwrite = false)
+      log.log("exfil", "Exported loot.bin to ${target.absolutePath}")
+      target.absolutePath
+    } catch (e: Exception) {
+      target.delete()
+      log.logError("exfil", "Could not export loot.bin: ${e.message}")
+      null
+    }
+  }
+
+  /** Delete loot.bin. Refused while the reflection reader is appending to it. */
+  fun clearLoot(): Boolean {
+    synchronized(exfilReflectionLock) {
+      if (exfilReflectionProcess != null || exfilReflectionThread?.isAlive == true) {
+        log.logError("exfil", "Cannot clear loot.bin while keystroke reflection is active")
+        return false
+      }
+      // Serialize with both EXFIL appends and reflected bytes so a clear
+      // cannot race an in-flight write into an unlinked file.
+      synchronized(exfilFileLock) {
+        val file = File(context.filesDir, "loot.bin")
+        val cleared = !file.exists() || file.delete()
+        if (cleared) log.log("exfil", "Cleared loot.bin")
+        return cleared
+      }
+    }
+  }
+
+  private fun exportDirectory(kind: String): File =
+    File(context.cacheDir, "exports/$kind").apply { mkdirs() }
+
+  private fun uniqueExportFile(directory: File, name: String): File {
+    var candidate = File(directory, name)
+    if (!candidate.exists()) return candidate
+    val dot = name.lastIndexOf('.')
+    val base = if (dot > 0) name.substring(0, dot) else name
+    val extension = if (dot > 0) name.substring(dot) else ""
+    var index = 1
+    while (candidate.exists()) {
+      candidate = File(directory, "$base-$index$extension")
+      index++
+    }
+    return candidate
+  }
+
+  private fun sanitizeExportName(name: String): String {
+    val cleaned = name
+      .replace(Regex("[^A-Za-z0-9._ ()-]"), "_")
+      .trim()
+      .take(80)
+      .ifBlank { "file" }
+    return if (cleaned == "." || cleaned == "..") "file" else cleaned
+  }
+
   private val hostOsObserver = UsbHostOsObserver(root, log, File(context.filesDir, "qualcomm-usb-capture"))
   private val prefs = Prefs(context)
   private val usbDataMarker = java.io.File(context.filesDir, "resume-usb-data")
@@ -144,6 +398,7 @@ class GadgetManager(
   @Volatile private var hostLockBits: Int? = null
   @Volatile private var hostLockReplySeen = false
   @Volatile private var hostLockReadAtMs = 0L
+  private val storageImageLock = Any()
   private val exfilFileLock = Any()
   private val exfilReflectionLock = Any()
   @Volatile private var exfilReflectionProcess: Process? = null
@@ -1382,6 +1637,17 @@ class GadgetManager(
 
   private fun startExfilReflectionLocked(): Boolean {
     if (exfilReflectionProcess != null) return true
+    val stoppingThread = exfilReflectionThread
+    if (stoppingThread?.isAlive == true) {
+      try {
+        stoppingThread.join(500)
+      } catch (_: Throwable) {
+      }
+      if (exfilReflectionThread?.isAlive == true) {
+        log.logError("exfil", "Keystroke reflection is still stopping")
+        return false
+      }
+    }
     if (!prefs.armed) {
       log.logError("exfil", "Keystroke reflection requires an armed session")
       return false
@@ -1441,10 +1707,13 @@ class GadgetManager(
         }
       } catch (_: Throwable) {
       } finally {
-        if (exfilReflectionProcess === process) {
-          exfilReflectionProcess = null
+        // Clear only the state owned by this reader. stop() detaches the
+        // process while waiting for this thread, so a late exit must still
+        // clear its own thread reference.
+        if (exfilReflectionProcess === process) exfilReflectionProcess = null
+        if (exfilReflectionPacker === packer) exfilReflectionPacker = null
+        if (exfilReflectionThread === Thread.currentThread()) {
           exfilReflectionThread = null
-          exfilReflectionPacker = null
         }
         val pending = packer.pendingBits()
         if (pending > 0) {
@@ -1465,7 +1734,6 @@ class GadgetManager(
     val process = exfilReflectionProcess ?: return
     val thread = exfilReflectionThread
     exfilReflectionProcess = null
-    exfilReflectionThread = null
     exfilReflectionPacker = null
     try {
       root.exec("touch /data/local/tmp/tapducky-reflection.stop", timeoutSec = 3, logOutput = false)
@@ -1478,6 +1746,12 @@ class GadgetManager(
     try {
       thread?.join(500)
     } catch (_: Throwable) {
+    }
+    // Keep the thread visible until it has stopped so clearLoot cannot race
+    // a final reflected byte into a freshly deleted file. A timed-out join
+    // leaves the reference for the reader's own finally block.
+    if (exfilReflectionThread === thread && thread?.isAlive != true) {
+      exfilReflectionThread = null
     }
     log.log("exfil", "Keystroke reflection disabled")
   }
@@ -1615,11 +1889,21 @@ class GadgetManager(
       return true
     }
     val image = File(context.filesDir, STORAGE_IMAGE_NAME)
-    if (storage && !StorageImage.ensureFat16(image)) {
-      log.logError("attackmode", "Could not prepare the storage image")
-      return false
+    if (storage) {
+      // Keep ensure/stage atomic with the storage/loot screen's format so a
+      // reset cannot tear the image that is about to be handed to the kernel.
+      synchronized(storageImageLock) {
+        if (!ensureStorageImageOwnership()) {
+          log.logError("attackmode", "Could not access the storage image")
+          return false
+        }
+        if (!StorageImage.ensureFat16(image, prefs.storageImageSizeBytes)) {
+          log.logError("attackmode", "Could not prepare the storage image")
+          return false
+        }
+        if (!stageStorageWorkImage()) return false
+      }
     }
-    if (storage && !stageStorageWorkImage()) return false
     val udc = prefs.sharedController ?: prefs.originalStockUdc ?: ""
     val result = root.exec(
       buildAttackModeIdentityUsbScript(

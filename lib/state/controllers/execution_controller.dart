@@ -14,6 +14,7 @@ import 'app_settings_controller.dart';
 import 'hid_status_controller.dart';
 import 'logs_controller.dart';
 import 'run_observation_controller.dart';
+import 'storage_loot_controller.dart';
 
 enum ScriptIndicator { off, red, green }
 
@@ -278,6 +279,8 @@ class ExecutionController extends Notifier<ExecutionState> {
       clearButtonPrompt: true,
       scriptButtonAvailable: false,
     );
+    // A finished payload may have written host files or appended to loot.bin.
+    ref.invalidate(storageLootControllerProvider);
     final resultMessage = releaseUnconfirmed ? '$message. $_inputReleaseWarning' : message;
     final detail = durationMs == null ? resultMessage : '$resultMessage ($durationMs ms on device)';
     _pushTail(_mkTail(

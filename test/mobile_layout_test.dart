@@ -10,6 +10,7 @@ import 'package:tap_ducky/data/models/host_os.dart';
 import 'package:tap_ducky/data/models/log_entry.dart';
 import 'package:tap_ducky/data/models/payload.dart';
 import 'package:tap_ducky/data/models/scheduled_task.dart';
+import 'package:tap_ducky/data/services/storage_loot_service.dart';
 import 'package:tap_ducky/features/dashboard/dashboard_screen.dart';
 import 'package:tap_ducky/features/execute/execute_screen.dart';
 import 'package:tap_ducky/features/payloads/payload_editor_screen.dart';
@@ -26,6 +27,7 @@ import 'package:tap_ducky/state/controllers/logs_controller.dart';
 import 'package:tap_ducky/state/controllers/payloads_controller.dart';
 import 'package:tap_ducky/state/controllers/run_observation_controller.dart';
 import 'package:tap_ducky/state/controllers/scheduler_controller.dart';
+import 'package:tap_ducky/state/providers.dart';
 import 'package:tap_ducky/widgets/ducky_script_text.dart';
 import 'package:tap_ducky/widgets/task_bar.dart';
 import 'package:tap_ducky/widgets/arm_profile_sheet.dart';
@@ -167,6 +169,30 @@ class _WaitingExecution extends ExecutionController {
   }
 }
 
+class _FakeStorageLootService extends StorageLootService {
+  _FakeStorageLootService({required this.storage, this.fail = false});
+
+  final StorageOverview storage;
+  final bool fail;
+  final List<int> requestedSizes = <int>[];
+
+  @override
+  Future<StorageOverview> getStorageOverview({int limit = 2000}) async {
+    if (fail) throw PlatformException(code: 'ERR', message: 'unavailable');
+    return storage;
+  }
+
+  @override
+  Future<LootOverview> getLootOverview({int previewLimit = 4096}) async =>
+      LootOverview.empty();
+
+  @override
+  Future<bool> setStorageImageSize(int sizeBytes) async {
+    requestedSizes.add(sizeBytes);
+    return true;
+  }
+}
+
 Future<void> _pumpScreen(
   WidgetTester tester,
   Widget screen, {
@@ -178,6 +204,7 @@ Future<void> _pumpScreen(
   ExecutionController? execution,
   UsbIdsDb? usbDb,
   _Layouts? layouts,
+  StorageLootService? storageLoot,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -198,6 +225,8 @@ Future<void> _pumpScreen(
         if (usbDb != null) usbIdsDbProvider.overrideWith((ref) async => usbDb),
         if (execution != null)
           executionControllerProvider.overrideWith(() => execution),
+        if (storageLoot != null)
+          storageLootServiceProvider.overrideWithValue(storageLoot),
       ],
       child: MaterialApp(
         theme: AppTheme.light(),
@@ -248,6 +277,57 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Direct USB report wait'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('USB storage image size can be chosen from Settings', (tester) async {
+    final fake = _FakeStorageLootService(storage: const StorageOverview.empty());
+    await _pumpScreen(
+      tester,
+      const SettingsScreen(),
+      size: const Size(390, 740),
+      storageLoot: fake,
+    );
+    await tester.enterText(find.byType(TextField), 'USB storage');
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is Text && widget.data == 'USB storage',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Image size'), findsOneWidget);
+    expect(find.text('64.0 MB'), findsOneWidget);
+    expect(find.text('Not created'), findsOneWidget);
+    await tester.tap(find.text('Image size'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('256 MB'));
+    await tester.pumpAndSettle();
+    expect(fake.requestedSizes, <int>[268435456]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('USB storage settings surface a load failure', (tester) async {
+    final fake = _FakeStorageLootService(
+      storage: const StorageOverview.empty(),
+      fail: true,
+    );
+    await _pumpScreen(
+      tester,
+      const SettingsScreen(),
+      size: const Size(390, 740),
+      storageLoot: fake,
+    );
+    await tester.enterText(find.byType(TextField), 'USB storage');
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is Text && widget.data == 'USB storage',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Unavailable'), findsOneWidget);
+    expect(find.text('Could not load'), findsOneWidget);
+    expect(find.byIcon(Icons.refresh), findsOneWidget);
   });
 
   testWidgets('general Settings no longer offers a separate USB reference', (tester) async {

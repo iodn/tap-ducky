@@ -102,6 +102,19 @@ class Prefs(context: Context) {
   val pendingSharedGadget: Boolean
     get() = sp.getBoolean(KEY_PENDING_SHARED_GADGET, false)
 
+  /** Size used when TapDucky creates or formats the FAT16 storage image. */
+  var storageImageSizeBytes: Long
+    get() = sp.getLong(KEY_STORAGE_IMAGE_SIZE, StorageImage.DEFAULT_SIZE_BYTES)
+      .coerceIn(StorageImage.MIN_SIZE_BYTES, StorageImage.MAX_SIZE_BYTES)
+    set(value) {
+      sp.edit()
+        .putLong(
+          KEY_STORAGE_IMAGE_SIZE,
+          value.coerceIn(StorageImage.MIN_SIZE_BYTES, StorageImage.MAX_SIZE_BYTES),
+        )
+        .apply()
+    }
+
   /** True while TapDucky's own mass-storage LUN may still be linked. */
   val storageLunAttached: Boolean
     get() = sp.getBoolean(KEY_STORAGE_LUN_ATTACHED, false)
@@ -334,6 +347,7 @@ class Prefs(context: Context) {
     private const val KEY_PENDING_PROFILE_ID = "pending_profile_id"
     private const val KEY_SHARED_CONTROLLER = "shared_controller"
     private const val KEY_STORAGE_LUN_ATTACHED = "storage_lun_attached"
+    private const val KEY_STORAGE_IMAGE_SIZE = "storage_image_size_bytes"
     private const val KEY_ATTACKMODE_DETACHED = "attackmode_detached"
     private const val KEY_ATTACKMODE_SPOOF_ACTIVE = "attackmode_spoof_active"
     private const val KEY_ATTACKMODE_SPOOF_BASELINE = "attackmode_spoof_baseline"

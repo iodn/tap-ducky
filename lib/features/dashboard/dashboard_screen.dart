@@ -16,6 +16,8 @@ import '../../state/controllers/hid_status_controller.dart';
 import '../../state/controllers/host_os_controller.dart';
 import '../../state/controllers/payloads_controller.dart';
 import '../../state/controllers/scheduler_controller.dart';
+import '../../state/controllers/storage_loot_controller.dart';
+import '../storage/loot_preview.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/host_os_label.dart';
 import '../../widgets/arm_profile_sheet.dart';
@@ -139,6 +141,7 @@ class DashboardScreen extends ConsumerWidget {
         onRefresh: () async {
           ref.invalidate(payloadsControllerProvider);
           ref.invalidate(schedulerControllerProvider);
+          ref.invalidate(storageLootControllerProvider);
           await Future.delayed(const Duration(milliseconds: 500));
         },
         child: ListView(
@@ -152,6 +155,11 @@ class DashboardScreen extends ConsumerWidget {
                 onArmToggle: () => toggleUsbSession(context, ref),
                 onStop: exec.isRunning ? () => ref.read(executionControllerProvider.notifier).stop() : null,
               ),
+            ),
+            const SizedBox(height: 12),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: _StorageLootCard(),
             ),
             const SizedBox(height: 20),
             SectionHeader(
@@ -204,6 +212,114 @@ class DashboardScreen extends ConsumerWidget {
               },
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StorageLootCard extends ConsumerWidget {
+  const _StorageLootCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cs = Theme.of(context).colorScheme;
+    final snapshot = ref.watch(storageLootControllerProvider);
+    var hasLoot = false;
+    String subtitle;
+
+    if (snapshot.hasError) {
+      subtitle = 'Storage details unavailable';
+    } else if (!snapshot.hasValue) {
+      subtitle = 'Checking the storage image…';
+    } else {
+      final data = snapshot.requireValue;
+      final storage = data.storage;
+      final loot = data.loot;
+      hasLoot = loot.exists && loot.sizeBytes > 0;
+      final storageText = !storage.exists
+          ? 'No storage image'
+          : !storage.readable
+              ? 'Unreadable image'
+              : '${formatByteCount(storage.usedBytes)} of '
+                  '${formatByteCount(storage.totalBytes)} used'
+                  '${storage.fileCount > 0 ? ' · ${storage.fileCount} '
+                      '${storage.fileCount == 1 ? 'file' : 'files'}' : ''}'
+                  '${storage.truncated ? ' · partial' : ''}';
+      final lootText =
+          hasLoot ? 'Loot ${formatByteCount(loot.sizeBytes)}' : 'No loot';
+      subtitle = '$storageText · $lootText';
+    }
+
+    return Card(
+      elevation: 0,
+      color: cs.surfaceContainerHighest.withOpacity(0.5),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: cs.outlineVariant.withOpacity(0.3)),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => context.push(const StorageLootRoute().location),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: cs.primaryContainer.withOpacity(0.6),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  Icons.sd_storage_outlined,
+                  color: cs.onPrimaryContainer,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            'Storage & loot',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        if (hasLoot) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: cs.primary,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right, color: cs.onSurfaceVariant),
+            ],
+          ),
         ),
       ),
     );

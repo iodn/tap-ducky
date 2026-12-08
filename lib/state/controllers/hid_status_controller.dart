@@ -4,6 +4,7 @@ import '../../data/models/usb_restore_phase.dart';
 import '../../data/services/platform_gadget_service.dart';
 import '../providers.dart';
 import 'advanced_settings_controller.dart';
+import 'storage_loot_controller.dart';
 
 class HidStatus {
   const HidStatus({
@@ -225,6 +226,7 @@ class HidStatusController extends Notifier<HidStatus> {
     );
 
     await service.activateProfile(profile);
+    ref.invalidate(storageLootControllerProvider);
   }
 
   Future<void> activateMouse() async {
@@ -243,6 +245,7 @@ class HidStatusController extends Notifier<HidStatus> {
     );
 
     await service.activateProfile(profile);
+    ref.invalidate(storageLootControllerProvider);
   }
 
   Future<void> activateComposite() async {
@@ -261,11 +264,14 @@ class HidStatusController extends Notifier<HidStatus> {
     );
 
     await service.activateProfile(profile);
+    ref.invalidate(storageLootControllerProvider);
   }
 
   Future<void> deactivate() async {
     final service = ref.read(platformGadgetServiceProvider);
     await service.deactivate();
+    // Deactivate folds host-written storage data back into the master image.
+    ref.invalidate(storageLootControllerProvider);
   }
 
   Future<bool> isHostAttached() {
