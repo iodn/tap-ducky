@@ -198,13 +198,19 @@ private fun inferFromEnumeration(
     longStrings.map { it.descriptorIndex }.filter { it != 0 && it != 0xee }.distinct().size >= 5 &&
     configurations.any { it.length == 9 } && configurations.none { it.length == 255 }
   if (!hasLinuxBase) return null
+  // A short string-0 read is a standard language-ID probe (bLength, type,
+  // and the first LANGID). Some Linux hosts issue it after the long string
+  // reads; it does not change the OS signature.
+  val signatureStrings = strings.filter { it.length > 8 }
   // Android can begin with the same reads and request its language table later.
-  if (strings.all { it.length == 255 }) return "linux".takeIf { windowComplete }
+  if (signatureStrings.all { it.length == 255 }) return "linux".takeIf { windowComplete }
 
   val androidLanguageReads = strings.count {
     it.descriptorIndex == 0 && (it.index == 0 || it.index == null) && it.length == 254
   }
-  if (androidLanguageReads >= 2 && strings.all { it.length == 255 || (it.descriptorIndex == 0 && it.length == 254) }) {
+  if (androidLanguageReads >= 2 &&
+    signatureStrings.all { it.length == 255 || (it.descriptorIndex == 0 && it.length == 254) }
+  ) {
     return "android"
   }
   return null
