@@ -16,9 +16,9 @@ class DuckyScriptVariablesTest {
     val readOnly = DuckyScriptVariables.readOnly
     val unavailable = DuckyScriptVariables.unavailable
     val writable = DuckyScriptVariables.reserved - readOnly - unavailable
-    assertEquals(26, readOnly.size)
+    assertEquals(27, readOnly.size)
     assertEquals(9, writable.size)
-    assertEquals(13, unavailable.size)
+    assertEquals(12, unavailable.size)
     assertEquals(48, DuckyScriptVariables.reserved.size)
 
     for (name in readOnly) {

@@ -570,4 +570,38 @@ class DuckyScriptParserTest {
     assertEquals("\$UNKNOWN", substituteTextVariables("\$UNKNOWN") { null })
     assertEquals("echo \$?", substituteTextVariables("echo \$?") { null })
   }
+
+  @Test
+  fun acceptsParenthesizedAndBraceControlFlowClosers() {
+    val commands = DuckyScriptParser().parse(
+      "IF(1) {\nSTRING A\n}\nWHILE (1)\nDELAY 1\nEND_WHILE()",
+    )
+    assertEquals(
+      listOf(
+        CommandType.IF,
+        CommandType.STRING,
+        CommandType.END_IF,
+        CommandType.WHILE,
+        CommandType.DELAY,
+        CommandType.END_WHILE,
+      ),
+      commands.map { it.type },
+    )
+  }
+
+  @Test
+  fun acceptsEitherStringCloserAndStrayClosers() {
+    val block = DuckyScriptParser().parse("STRING\nhello\nEND_STRINGLN")
+    assertEquals(listOf(DuckyCommand(CommandType.STRING, listOf("hello"), 1)), block)
+    val lineBlock = DuckyScriptParser().parse("STRINGLN\nworld\nEND_STRING")
+    assertEquals(listOf(DuckyCommand(CommandType.STRINGLN, listOf("world"), 1)), lineBlock)
+    val single = DuckyScriptParser().parse(
+      "STRING hello END_STRING\nSTRINGLN world END_STRINGLN",
+    )
+    assertEquals(listOf("hello", "world"), single.map { it.args.single() })
+    val stray = DuckyScriptParser().parse(
+      "END_STRING\nEND_STRINGLN\nEND_REM\nEND_REM note\nSTRING A",
+    )
+    assertEquals(listOf(DuckyCommand(CommandType.STRING, listOf("A"), 5)), stray)
+  }
 }

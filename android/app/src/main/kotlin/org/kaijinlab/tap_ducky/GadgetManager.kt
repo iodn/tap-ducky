@@ -46,6 +46,8 @@ class GadgetManager(
 
   private var polling = false
   private var hostConfigurationRequestCount: Int = 0
+  @Volatile private var scriptConfigurationRaw: Int = 0
+  @Volatile private var scriptConfigurationBase: Int = 0
 
   private val execSinkRef = AtomicReference<EventChannel.EventSink?>(null)
   private val executionLock = Any()
@@ -102,6 +104,7 @@ class GadgetManager(
     val scriptPid: Int? = null,
     val scriptAttackMode: Int? = null,
     val usbRestorePhase: UsbRestorePhase? = null,
+    val scriptConfigurationRequestCount: Int = 0,
   ) {
     val isActive: Boolean get() = desiredArmed
 
@@ -132,6 +135,7 @@ class GadgetManager(
       "hostOsDetecting" to hostOsDetecting,
       "udcState" to udcState,
       "hostConfigurationRequestCount" to hostConfigurationRequestCount,
+      "scriptConfigurationRequestCount" to scriptConfigurationRequestCount,
       "usbRestorePhase" to usbRestorePhase?.name,
     )
   }
@@ -373,6 +377,7 @@ class GadgetManager(
 
     val armed = prefs.armed
     val fingerprint = if (armed && connected) hostOsObserver.read() else null
+    if (armed && connected) scriptConfigurationRaw = hostOsObserver.configurationRequestCount
     val error = armed && probe == null && current.state == "ERROR"
     val state = when {
       !armed && pendingUsbRecovery -> "RESTORING"
@@ -399,6 +404,7 @@ class GadgetManager(
       scriptAttackMode = session.scriptAttackMode,
       udcState = udcState,
       hostConfigurationRequestCount = hostConfigurationRequestCount,
+      scriptConfigurationRequestCount = (scriptConfigurationRaw - scriptConfigurationBase).coerceAtLeast(0),
       activeRoleType = probe?.role,
       desiredArmed = armed,
       gadgetBound = probe != null,
@@ -1516,8 +1522,15 @@ class GadgetManager(
       "\$_SAVED_NUMLOCK_ON" -> if ((savedHostLockBits ?: 0) and 0x01 != 0) 1 else 0
       "\$_SAVED_SCROLLLOCK_ON" -> if ((savedHostLockBits ?: 0) and 0x04 != 0) 1 else 0
       "\$_RECEIVED_HOST_LOCK_LED_REPLY" -> if (hostLockReplySeen) 1 else 0
+      "\$_HOST_CONFIGURATION_REQUEST_COUNT" ->
+        (scriptConfigurationRaw - scriptConfigurationBase).coerceAtLeast(0)
       else -> null
     }
+  }
+
+  /** Rebase the DuckyScript configuration-request counter at payload start. */
+  fun resetScriptConfigurationCount() {
+    scriptConfigurationBase = scriptConfigurationRaw
   }
 
   internal fun scriptKeyStroke(character: Char): KeyStroke? = keyboardMapper.getStrokeForChar(character)

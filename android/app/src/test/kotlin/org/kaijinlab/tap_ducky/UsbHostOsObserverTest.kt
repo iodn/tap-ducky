@@ -53,6 +53,12 @@ class UsbHostOsObserverTest {
   }
 
   @Test
+  fun countsWeightedConfigurationRequestsForEachHost() {
+    assertEquals(9, countConfigurationRequests(capture("windows-usb-a")))
+    assertEquals(1, countConfigurationRequests(capture("linux-01")))
+  }
+
+  @Test
   fun waitsForLateAndroidRequestsAndIgnoresTrafficAfterEnumeration() {
     val capture = capture("android-01")
     val early = capture.substringBefore(

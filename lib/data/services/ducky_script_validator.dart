@@ -502,7 +502,7 @@ class DuckyScriptValidator {
     _hostOsVariable, r'$_CURRENT_VID', r'$_CURRENT_PID', r'$_CURRENT_ATTACKMODE',
     r'$_CAPSLOCK_ON', r'$_NUMLOCK_ON', r'$_SCROLLLOCK_ON',
     r'$_SAVED_CAPSLOCK_ON', r'$_SAVED_NUMLOCK_ON', r'$_SAVED_SCROLLLOCK_ON',
-    r'$_RECEIVED_HOST_LOCK_LED_REPLY',
+    r'$_RECEIVED_HOST_LOCK_LED_REPLY', r'$_HOST_CONFIGURATION_REQUEST_COUNT',
     r'$_RANDOM_INT', r'$_RANDOM_SEED', r'$_RANDOM_LOWER_LETTER_KEYCODE',
     r'$_RANDOM_UPPER_LETTER_KEYCODE', r'$_RANDOM_LETTER_KEYCODE',
     r'$_RANDOM_NUMBER_KEYCODE', r'$_RANDOM_SPECIAL_KEYCODE', r'$_RANDOM_CHAR_KEYCODE',
@@ -551,7 +551,7 @@ class DuckyScriptValidator {
     r'$_EXFIL_LEDS_ENABLED', r'$_LED_SHOW_CAPS', r'$_LED_SHOW_NUM',
     r'$_LED_SHOW_SCROLL', r'$_JITTER_ENABLED', r'$_JITTER_MAX',
     r'$_STORAGE_ACTIVITY_TIMEOUT',
-    r'$_EXFIL_MODE_ENABLED', r'$_HOST_CONFIGURATION_REQUEST_COUNT',
+    r'$_EXFIL_MODE_ENABLED',
     r'$_LED_SHOW_STORAGE_ACTIVITY', r'$_STORAGE_ACTIVE',
   };
 
@@ -725,9 +725,8 @@ class DuckyScriptValidator {
       }
 
       if (inStringBlock || inStringLnBlock) {
-        final end = inStringLnBlock ? 'END_STRINGLN' : 'END_STRING';
         final upper = trimmed.toUpperCase();
-        if (upper == end) {
+        if (upper == 'END_STRING' || upper == 'END_STRINGLN') {
           if (stringBlockLines.isNotEmpty) {
             typeText(
               stringBlockLines.join(inStringLnBlock ? '\n' : ''),
@@ -739,7 +738,8 @@ class DuckyScriptValidator {
           inStringBlock = false;
           inStringLnBlock = false;
         } else {
-          final text = upper == '\\$end' ? rawLine.replaceFirst('\\', '') : rawLine;
+          final escaped = upper == r'\END_STRING' || upper == r'\END_STRINGLN';
+          final text = escaped ? rawLine.replaceFirst('\\', '') : rawLine;
           stringBlockLines.add(expandDefines(text));
         }
         continue;
@@ -752,7 +752,10 @@ class DuckyScriptValidator {
       final parts = trimmed.split(RegExp(r'\s+'));
       if (parts.isEmpty) continue;
 
-      final command = parts[0].toUpperCase();
+      var command = parts[0].toUpperCase();
+      // DuckyScript accepts compact IF(expr) and WHILE(expr) forms.
+      if (command.startsWith('IF(')) command = 'IF';
+      if (command.startsWith('WHILE(')) command = 'WHILE';
       final scope = (ifDepth, whileDepth, tryHasCatch.length, functionParameters.length);
       final activeButtonScope = buttonScope;
       if (activeButtonScope != null) {
@@ -823,7 +826,9 @@ class DuckyScriptValidator {
           inStringBlock = stringContainer == 'STRING';
           inStringLnBlock = stringContainer == 'STRINGLN';
         } else {
-          final text = expandDefines(rawLine.trimLeft().substring(command.length + 1));
+          final text = _stripTrailingStringCloser(
+            expandDefines(rawLine.trimLeft().substring(command.length + 1)),
+          );
           typeText(text, perCharDelay: 0, addEnter: stringContainer == 'STRINGLN');
         }
         continue;
@@ -1153,6 +1158,8 @@ class DuckyScriptValidator {
 
         case 'END_IF':
         case 'ENDIF':
+        case 'END_IF()':
+        case '}':
           if (ifDepth <= 0) {
             issues.add(ValidationIssue(
               line: lineNum,
@@ -1172,6 +1179,7 @@ class DuckyScriptValidator {
 
         case 'END_WHILE':
         case 'ENDWHILE':
+        case 'END_WHILE()':
           if (whileDepth <= 0) {
             issues.add(ValidationIssue(
               line: lineNum,
@@ -1361,6 +1369,9 @@ class DuckyScriptValidator {
         case 'INJECT_BREAKPOINT_LINE_NUMBER':
         case 'DEBUGGER_BREAKPOINT':
         case 'VERSION':
+        case 'END_STRING':
+        case 'END_STRINGLN':
+        case 'END_REM':
           break;
 
         default:
@@ -1809,7 +1820,10 @@ List<String> _applyDefinedGuards(List<String> lines) {
     final keyword = _keywordOf(raw);
 
     if (stringBlockEnd != null) {
-      if (trimmed.toUpperCase() == stringBlockEnd) stringBlockEnd = null;
+      if (trimmed.toUpperCase() == 'END_STRING' ||
+        trimmed.toUpperCase() == 'END_STRINGLN') {
+        stringBlockEnd = null;
+      }
       output[index] = included() ? raw : '';
       continue;
     }
@@ -1906,7 +1920,10 @@ List<_SourceLine> _expandInlineRepeats(List<String> lines) {
       final trimmed = raw.trim();
       final keyword = _keywordOf(raw);
       if (stringBlockEnd != null) {
-        if (trimmed.toUpperCase() == stringBlockEnd) stringBlockEnd = null;
+        if (trimmed.toUpperCase() == 'END_STRING' ||
+          trimmed.toUpperCase() == 'END_STRINGLN') {
+          stringBlockEnd = null;
+        }
         next.add(source);
         continue;
       }
@@ -1969,4 +1986,18 @@ List<_SourceLine> _expandInlineRepeats(List<String> lines) {
     if (passes > 32) return next;
     current = next;
   }
+}
+
+/// DuckyScript accepts STRING hello END_STRING and STRINGLN hi END_STRINGLN
+/// single-line forms; the trailing closer is not typed.
+String _stripTrailingStringCloser(String text) {
+  final trimmedEnd = text.trimRight();
+  for (final closer in const ['END_STRINGLN', 'END_STRING']) {
+    if (trimmedEnd.length < closer.length) continue;
+    final start = trimmedEnd.length - closer.length;
+    if (trimmedEnd.substring(start).toUpperCase() != closer) continue;
+    if (start > 0 && trimmedEnd[start - 1].trim().isNotEmpty) continue;
+    return trimmedEnd.substring(0, start).trimRight();
+  }
+  return text;
 }

@@ -48,7 +48,12 @@ List<_Token> _tokenize(String source) {
     if (i > 0) tokens.add(('\n', null));
     final line = lines[i];
     final trimmed = line.trim();
-    if (end != null && trimmed.toUpperCase() != end) {
+    final upper = trimmed.toUpperCase();
+    final stringCloser = end == 'END_STRING' || end == 'END_STRINGLN';
+    final closesBlock = end != null &&
+        (upper == end ||
+            (stringCloser && (upper == 'END_STRING' || upper == 'END_STRINGLN')));
+    if (end != null && !closesBlock) {
       if (end == 'END_REM') {
         tokens.add((line, _Kind.comment));
       } else {

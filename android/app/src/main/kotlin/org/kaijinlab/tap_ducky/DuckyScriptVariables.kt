@@ -203,7 +203,7 @@ internal class DuckyScriptVariables(
       DuckyScriptHostOs.variable, "\$_CURRENT_VID", "\$_CURRENT_PID", "\$_CURRENT_ATTACKMODE",
       "\$_CAPSLOCK_ON", "\$_NUMLOCK_ON", "\$_SCROLLLOCK_ON",
       "\$_SAVED_CAPSLOCK_ON", "\$_SAVED_NUMLOCK_ON", "\$_SAVED_SCROLLLOCK_ON",
-      "\$_RECEIVED_HOST_LOCK_LED_REPLY",
+      "\$_RECEIVED_HOST_LOCK_LED_REPLY", "\$_HOST_CONFIGURATION_REQUEST_COUNT",
     )
     val readOnly = usbVariables + randomKeySets.keys + randomAsciiSets.keys +
       setOf("\$_RANDOM_INT", "\$_RANDOM_SEED", "\$_RANDOM_UINT16")
@@ -213,8 +213,7 @@ internal class DuckyScriptVariables(
       "\$_EXFIL_LEDS_ENABLED", "\$_LED_SHOW_CAPS", "\$_LED_SHOW_NUM", "\$_LED_SHOW_SCROLL",
       "\$_JITTER_ENABLED", "\$_JITTER_MAX",
       "\$_STORAGE_ACTIVITY_TIMEOUT",
-      "\$_EXFIL_MODE_ENABLED", "\$_HOST_CONFIGURATION_REQUEST_COUNT",
-      "\$_LED_SHOW_STORAGE_ACTIVITY", "\$_STORAGE_ACTIVE",
+      "\$_EXFIL_MODE_ENABLED", "\$_LED_SHOW_STORAGE_ACTIVITY", "\$_STORAGE_ACTIVE",
     )
     val reserved = readOnly + unavailable + setOf(
       BUTTON_ENABLED, BUTTON_USER_DEFINED, BUTTON_PUSH_RECEIVED, "\$_BUTTON_TIMEOUT",

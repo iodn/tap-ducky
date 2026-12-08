@@ -423,6 +423,13 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
           'a host LED reply has been received since the last save.',
     ),
     (
+      syntax: r'$_HOST_CONFIGURATION_REQUEST_COUNT',
+      description:
+          'Read-only weighted USB enumeration count since payload start: one '
+          'per SET_CONFIGURATION, plus four for each Microsoft OS-descriptor '
+          'request and each 255-byte configuration-descriptor read.',
+    ),
+    (
       syntax: r'$_CURRENT_VID, $_CURRENT_PID, $_CURRENT_ATTACKMODE',
       description:
           'Read-only observed USB state. VID and PID use Hak5-style '
@@ -463,7 +470,7 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
     (
       syntax:
           r'$_JITTER_ENABLED, $_JITTER_MAX, $_STORAGE_ACTIVITY_TIMEOUT, '
-          r'$_EXFIL_MODE_ENABLED, $_HOST_CONFIGURATION_REQUEST_COUNT, '
+          r'$_EXFIL_MODE_ENABLED, '
           r'$_STORAGE_ACTIVE',
       description:
           'Unavailable hardware timing, storage, and USB counters or flags. '

@@ -14,6 +14,10 @@ internal class UsbHostOsObserver(private val root: RootShell, private val log: L
 
   val available: Boolean get() = instance != null || qualcommPath != null || qualcommProbePath != null
 
+  /** Weighted DuckyScript configuration-request count for the current session. */
+  var configurationRequestCount: Int = 0
+    private set
+
   fun start(controller: String?) {
     if (controller == null || !controller.matches(Regex("[A-Za-z0-9._-]+"))) {
       stop()
@@ -59,17 +63,24 @@ internal class UsbHostOsObserver(private val root: RootShell, private val log: L
     qualcommProbePath?.let { path ->
       val events = exec("tail -n 256 ${shQuote("$path/trace")}")?.takeIf { it.ok }
         ?: return UsbHostFingerprint()
+      recordConfigurationRequests(events.stdout)
       return qualcommTrace?.readProbe(events.stdout, SystemClock.uptimeMillis()) ?: UsbHostFingerprint()
     }
     qualcommPath?.let { path ->
       val events = exec("cat ${shQuote("$path/events")}")?.takeIf { it.ok }
         ?: return UsbHostFingerprint()
+      recordConfigurationRequests(events.stdout)
       return qualcommTrace?.read(events.stdout, SystemClock.uptimeMillis()) ?: UsbHostFingerprint()
     }
     val path = instance ?: return UsbHostFingerprint()
     val trace = exec("tail -n 256 ${shQuote("$path/trace")}")?.takeIf { it.ok }
       ?: return UsbHostFingerprint()
+    recordConfigurationRequests(trace.stdout)
     return classifyUsbHostTrace(trace.stdout, SystemClock.uptimeMillis())
+  }
+
+  private fun recordConfigurationRequests(trace: String) {
+    configurationRequestCount = maxOf(configurationRequestCount, countConfigurationRequests(trace))
   }
 
   fun stop() {
@@ -77,6 +88,7 @@ internal class UsbHostOsObserver(private val root: RootShell, private val log: L
     qualcommPath = null
     qualcommProbePath = null
     qualcommTrace = null
+    configurationRequestCount = 0
     restoreQualcommProbe()
     restoreQualcommLogging()
     val path = instance ?: return

@@ -352,8 +352,10 @@ class DuckyScriptParser {
 
       val blockType = stringBlockType
       if (blockType != null) {
-        val end = "END_${blockType.name}"
-        if (trimmed.equals(end, ignoreCase = true)) {
+        // DuckyScript accepts either string closer for both block forms.
+        if (trimmed.equals("END_STRING", ignoreCase = true) ||
+          trimmed.equals("END_STRINGLN", ignoreCase = true)
+        ) {
           if (stringBlockLines.isNotEmpty()) {
             val separator = if (blockType == CommandType.STRINGLN) "\n" else ""
             commands.add(DuckyCommand(blockType, listOf(stringBlockLines.joinToString(separator)), blockStart))
@@ -361,7 +363,10 @@ class DuckyScriptParser {
           stringBlockType = null
           stringBlockLines.clear()
         } else {
-          val text = if (trimmed.equals("\\$end", ignoreCase = true)) raw.replaceFirst("\\", "") else raw
+          val escapedCloser = trimmed.startsWith("\\") &&
+            (trimmed.substring(1).equals("END_STRING", ignoreCase = true) ||
+              trimmed.substring(1).equals("END_STRINGLN", ignoreCase = true))
+          val text = if (escapedCloser) raw.replaceFirst("\\", "") else raw
           stringBlockLines.add(expandDefines(text))
         }
         continue
@@ -373,7 +378,7 @@ class DuckyScriptParser {
       if (trimmed.length >= 3 && trimmed[0] == '/' && trimmed[1] == '/' && trimmed[2] == ' ') continue
       val sourceKeyword = trimmed.takeWhile { !it.isWhitespace() }
       when (sourceKeyword.uppercase(Locale.US)) {
-        "REM" -> continue
+        "REM", "END_STRING", "END_STRINGLN", "END_REM" -> continue
         "DEFINE" -> {
           defineDeclaration.matchEntire(raw.trimStart())?.let { declaration ->
             defines[declaration.groupValues[1]] = declaration.groupValues[2]
@@ -410,7 +415,14 @@ class DuckyScriptParser {
         continue
       }
 
-      val parts = line.split(Pattern.compile("\\s+"))
+      val parseLine = if (
+        line.startsWith("IF(", ignoreCase = true) || line.startsWith("WHILE(", ignoreCase = true)
+      ) {
+        line.replaceFirst(Regex("^(IF|WHILE)\\(", RegexOption.IGNORE_CASE), "$1 (")
+      } else {
+        line
+      }
+      val parts = parseLine.split(Pattern.compile("\\s+"))
       if (parts.isEmpty()) continue
       val cmdRaw = parts[0].uppercase(Locale.US)
       val cmd = cmdRaw.replace("_", "")
@@ -422,7 +434,7 @@ class DuckyScriptParser {
           stringBlockType = embeddedType
           blockStart = lineNumber
         } else {
-          commands.add(DuckyCommand(embeddedType, listOf(text), lineNumber))
+          commands.add(DuckyCommand(embeddedType, listOf(stripTrailingStringCloser(text)), lineNumber))
         }
         continue
       }
@@ -752,7 +764,7 @@ class DuckyScriptParser {
           commands.add(DuckyCommand(CommandType.WHILE, listOf(condition), lineNumber))
         }
 
-        "ENDWHILE" -> commands.add(DuckyCommand(CommandType.END_WHILE, emptyList(), lineNumber))
+        "ENDWHILE", "ENDWHILE()" -> commands.add(DuckyCommand(CommandType.END_WHILE, emptyList(), lineNumber))
 
         "IF" -> {
           val condition = parseCondition(parts, keywordWords = 1, suffix = "THEN", lineNumber = lineNumber)
@@ -775,7 +787,8 @@ class DuckyScriptParser {
           commands.add(DuckyCommand(CommandType.ELSE_IF, listOf(condition), lineNumber))
         }
 
-        "ENDIF" -> commands.add(DuckyCommand(CommandType.END_IF, emptyList(), lineNumber))
+        "ENDIF", "ENDIF()" -> commands.add(DuckyCommand(CommandType.END_IF, emptyList(), lineNumber))
+        "}" -> commands.add(DuckyCommand(CommandType.END_IF, emptyList(), lineNumber))
 
         "FUNCTION" -> {
           val (funcName, funcArgs) = extractFunctionSignature(line)
@@ -1018,7 +1031,11 @@ class DuckyScriptParser {
       val keyword = keywordOf(raw)
 
       if (stringBlockEnd != null) {
-        if (trimmed.equals(stringBlockEnd, ignoreCase = true)) stringBlockEnd = null
+        if (trimmed.equals("END_STRING", ignoreCase = true) ||
+          trimmed.equals("END_STRINGLN", ignoreCase = true)
+        ) {
+          stringBlockEnd = null
+        }
         output.add(if (included()) raw else "")
         continue
       }
@@ -1131,7 +1148,11 @@ class DuckyScriptParser {
         val trimmed = raw.trim()
         val keyword = trimmed.takeWhile { !it.isWhitespace() }.uppercase(Locale.US)
         if (stringBlockEnd != null) {
-          if (trimmed.equals(stringBlockEnd, ignoreCase = true)) stringBlockEnd = null
+          if (trimmed.equals("END_STRING", ignoreCase = true) ||
+            trimmed.equals("END_STRINGLN", ignoreCase = true)
+          ) {
+            stringBlockEnd = null
+          }
           next.add(lineNumber to raw)
           continue
         }
@@ -1411,7 +1432,11 @@ class DuckyScriptParser {
   }
 
   private fun parseCondition(parts: List<String>, keywordWords: Int, suffix: String, lineNumber: Int): String {
-    val end = if (parts.last().equals(suffix, ignoreCase = true)) parts.lastIndex else parts.size
+    val end = if (parts.last().equals(suffix, ignoreCase = true) || parts.last() == "{") {
+      parts.lastIndex
+    } else {
+      parts.size
+    }
     if (end <= keywordWords) variableSyntaxError(lineNumber, "Expected a condition")
     val condition = stripOuterParensIfWhole(parts.subList(keywordWords, end).joinToString(" "))
     if (condition.isBlank()) variableSyntaxError(lineNumber, "Expected a condition")
@@ -1433,6 +1458,18 @@ class DuckyScriptParser {
     }
     if (depth != 0) return t
     return t.substring(1, t.lastIndex).trim()
+  }
+
+  /** Strip the optional single-line block closer: STRING hi END_STRING. */
+  private fun stripTrailingStringCloser(text: String): String {
+    val trimmedEnd = text.trimEnd()
+    for (closer in listOf("END_STRINGLN", "END_STRING")) {
+      if (!trimmedEnd.endsWith(closer, ignoreCase = true)) continue
+      val start = trimmedEnd.length - closer.length
+      if (start > 0 && !trimmedEnd[start - 1].isWhitespace()) continue
+      return trimmedEnd.substring(0, start).trimEnd()
+    }
+    return text
   }
 
   private fun expandDefines(line: String): String {
@@ -1589,6 +1626,7 @@ class DuckyScriptExecutor(
 
   private fun executeOnce(script: String) {
     if (!globalVariables.containsKey("$?")) globalVariables["$?"] = 0
+    manager.resetScriptConfigurationCount()
     val parser = DuckyScriptParser()
     val commands = parser.parse(script)
     defaultDelay = 0

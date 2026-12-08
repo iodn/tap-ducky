@@ -122,15 +122,14 @@ END_IF
     final result = validator.validate(r'''
 REM $_CAPSLOCK_ON is part of a note
 STRING $_CURRENT_PID
-VAR $count = $_HOST_CONFIGURATION_REQUEST_COUNT
-IF $_HOST_CONFIGURATION_REQUEST_COUNT > 0 THEN
+VAR $count = $_JITTER_MAX
+IF $_JITTER_MAX > 0 THEN
   DELAY 50
 END_IF
 ''');
     expect(result.hasErrors, isFalse);
     expect(result.issues.single.line, 3);
-    expect(result.issues.single.message,
-        contains(r'$_HOST_CONFIGURATION_REQUEST_COUNT'));
+    expect(result.issues.single.message, contains(r'$_JITTER_MAX'));
   });
 
   test('recognizes USB identity, writable ranges, and stored scancodes', () {

@@ -217,3 +217,30 @@ private fun pairedStrings(requests: List<SetupRequest>, headerLength: Int): Int 
       val header = reads.indexOfFirst { it.length == headerLength }
       header >= 0 && reads.drop(header + 1).any { it.length > headerLength && it.length < 254 && it.length % 2 == 0 }
     }
+
+/**
+ * DuckyScript's `$_HOST_CONFIGURATION_REQUEST_COUNT` weights the enumeration
+ * the same way the Hak5 runner does: one point per SET_CONFIGURATION, plus
+ * four for a Microsoft OS-descriptor string request and four for a 255-byte
+ * configuration-descriptor read. This is the count within the current trace
+ * window; the observer keeps the maximum seen.
+ */
+internal fun countConfigurationRequests(trace: String): Int {
+  var count = 0
+  for (line in trace.lineSequence()) {
+    val match = traceEvent.find(line) ?: continue
+    val (_, event, details) = match.destructured
+    if (event == "usb_gadget_set_state") continue
+    val request = parseSetup(event, details, 0) ?: continue
+    if (request.request == 9 && request.index == 0 &&
+      request.length == 0 && request.value in 1..255
+    ) {
+      count += 1
+    }
+    if (request.isMicrosoftString) count += 4
+    if (request.isDescriptorRead && request.descriptorType == 2 && request.length == 255) {
+      count += 4
+    }
+  }
+  return count
+}

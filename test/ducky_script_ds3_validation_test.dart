@@ -66,4 +66,29 @@ void main() {
       isEmpty,
     );
   });
+
+  test('accepts parenthesized and brace control-flow closers', () {
+    final result = DuckyScriptValidator().validate(
+      'IF(1) {\nSTRING A\n}\nWHILE (1)\nDELAY 1\nEND_WHILE()',
+    );
+    expect(result.hasErrors, isFalse);
+    expect(
+      result.issues.where((issue) => issue.message.contains('Unknown command')),
+      isEmpty,
+    );
+  });
+
+  test('accepts either string closer and stray closers', () {
+    final result = DuckyScriptValidator().validate(
+      'STRING\nhello\nEND_STRINGLN\n'
+      'STRINGLN\nworld\nEND_STRING\n'
+      'STRING hello END_STRING\n'
+      'END_STRING\nEND_STRINGLN\nEND_REM\n',
+    );
+    expect(result.hasErrors, isFalse);
+    expect(
+      result.issues.where((issue) => issue.message.contains('Unknown command')),
+      isEmpty,
+    );
+  });
 }
