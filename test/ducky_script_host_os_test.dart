@@ -96,6 +96,7 @@ WAIT_FOR_BUTTON_PRESS
 EXTENSION OS_DETECTION
 FUNCTION DETECT_OS()
   $_OS = WINDOWS
+  $_HOST_CONFIGURATION_REQUEST_COUNT = 0
 END_FUNCTION
 END_EXTENSION
 DETECT_OS()
@@ -107,11 +108,10 @@ END_IF
     expect(result.issues, isEmpty);
   });
 
-  test('reports bad extension syntax and writes to the detected OS', () {
+  test('reports bad extension syntax', () {
     for (final script in [
       'DETECT_OS(1)',
-      r'$_OS = WINDOWS',
-      r'VAR $_OS=0',
+      'END_EXTENSION',
       'EXTENSION OS_DETECTION',
     ]) {
       expect(validator.validate(script).hasErrors, isTrue, reason: script);

@@ -61,11 +61,15 @@ class DuckyScriptHostOsTest {
     """.trimIndent()
     val commands = parser.parse(script)
     assertEquals(
-      listOf(CommandType.DETECT_OS, CommandType.IF, CommandType.DELAY, CommandType.END_IF),
+      listOf(
+        CommandType.FUNCTION, CommandType.VAR, CommandType.END_FUNCTION,
+        CommandType.DETECT_OS, CommandType.IF, CommandType.DELAY, CommandType.END_IF,
+      ),
       commands.map { it.type },
     )
-    assertEquals(6, commands.first().lineNumber)
-    val delay = commands[2].args.single()
+    assertEquals(listOf(DuckyScriptHostOs.variable, "WINDOWS"), commands[1].args)
+    assertEquals(2, commands.first().lineNumber)
+    val delay = commands[5].args.single()
     assertEquals(50, ExpressionEvaluator().evaluate(delay, mapOf("\$pause" to 20)))
   }
 
@@ -74,8 +78,6 @@ class DuckyScriptHostOsTest {
     val parser = DuckyScriptParser()
     for (script in listOf(
       "DETECT_OS(1)",
-      "${DuckyScriptHostOs.variable} = WINDOWS",
-      "VAR ${DuckyScriptHostOs.variable} = 0",
       "FUNCTION sample(${DuckyScriptHostOs.variable})\nEND_FUNCTION",
       "EXTENSION OS_DETECTION\nREM Missing terminator",
     )) {

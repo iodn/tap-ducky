@@ -353,12 +353,12 @@ void main() {
     await tester.tap(find.text('Internal variables').hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('Hak5 variables'), findsOneWidget);
-    expect(find.text('Writable (9)'), findsOneWidget);
+    expect(find.text('Writable (11)'), findsOneWidget);
     expect(find.text('Unavailable (12)'), findsOneWidget);
-    await tester.tap(find.text('Read-only (27)'));
+    await tester.tap(find.text('Read-only (25)'));
     await tester.pumpAndSettle();
-    expect(find.text(r'$_OS'), findsOneWidget);
-    expect(find.textContaining('Auto-detects Windows, macOS, Linux, and Android.'), findsOneWidget);
+    expect(find.text(r'$_CURRENT_ATTACKMODE'), findsOneWidget);
+    expect(find.textContaining('Reports OFF, HID, storage'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

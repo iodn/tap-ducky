@@ -327,7 +327,7 @@ class DuckyScriptParser {
     val commands = mutableListOf<DuckyCommand>()
     val lines = preprocessSource(script.lines())
     var inRemBlock = false
-    var inOsExtension = false
+    var inExtension = false
     var stringBlockType: CommandType? = null
     val stringBlockLines = mutableListOf<String>()
     var blockStart = 0
@@ -337,11 +337,6 @@ class DuckyScriptParser {
     for ((sourceLine, raw) in lines) {
       lineNumber = sourceLine
       val trimmed = raw.trim()
-
-      if (inOsExtension) {
-        if (trimmed.equals("END_EXTENSION", ignoreCase = true)) inOsExtension = false
-        continue
-      }
 
       if (inRemBlock) {
         if (trimmed.equals("END_REM", ignoreCase = true)) {
@@ -392,14 +387,19 @@ class DuckyScriptParser {
           continue
         }
         "EXTENSION" -> {
-          // Extension bodies are skipped: OS detection is native and other
-          // extension containers have no loader in this engine. Accept any
-          // name so third-party payloads do not fail outright.
-          inOsExtension = true
+          // Extension bodies are regular code: DEFINEs and IF_DEFINED guards
+          // inside them are resolved by preprocessSource, functions they
+          // declare can be called later, and top-level lines run in place.
+          require(!inExtension) { "Line $lineNumber: nested EXTENSION" }
+          inExtension = true
           blockStart = lineNumber
           continue
         }
-        "END_EXTENSION" -> throw IllegalArgumentException("Line $lineNumber: END_EXTENSION without EXTENSION")
+        "END_EXTENSION" -> {
+          require(inExtension) { "Line $lineNumber: END_EXTENSION without EXTENSION" }
+          inExtension = false
+          continue
+        }
       }
 
       val expanded = expandDefines(raw.trimStart())
@@ -984,7 +984,7 @@ class DuckyScriptParser {
     }
 
     val missingEnd = when {
-      inOsExtension -> "END_EXTENSION"
+      inExtension -> "END_EXTENSION"
       inRemBlock -> "END_REM"
       else -> stringBlockType?.let { "END_${it.name}" }
     }
@@ -1001,9 +1001,10 @@ class DuckyScriptParser {
    * The guards physically include or exclude source lines before parsing, so
    * excluded text can contain commands this engine does not implement. The
    * inline `REPEAT <n> <command>` form copies the command text `n` times.
-   * Both passes are block-aware: directives inside REM, REM_BLOCK, EXTENSION
-   * and STRING blocks are literal content, and excluded lines keep their
-   * original line numbers (they are blanked, not removed).
+   * Both passes are block-aware: directives inside REM, REM_BLOCK and STRING
+   * blocks are literal content, while EXTENSION bodies are preprocessed like
+   * any other payload code so their DEFINEs and guards work. Excluded lines
+   * keep their original line numbers (they are blanked, not removed).
    */
   private fun preprocessSource(lines: List<String>): List<Pair<Int, String>> {
     return expandInlineRepeats(applyDefinedGuards(lines))
@@ -1016,7 +1017,6 @@ class DuckyScriptParser {
     val frames = ArrayDeque<GuardFrame>()
     val guardDefines = HashMap<String, String>()
     var inRemBlock = false
-    var inExtension = false
     var stringBlockEnd: String? = null
 
     fun included(): Boolean = frames.all { if (it.elseSeen) !it.condition else it.condition }
@@ -1048,22 +1048,12 @@ class DuckyScriptParser {
         output.add(if (included()) raw else "")
         continue
       }
-      if (inExtension) {
-        if (trimmed.equals("END_EXTENSION", ignoreCase = true)) inExtension = false
-        output.add(if (included()) raw else "")
-        continue
-      }
       if (keyword == "REM") {
         output.add(if (included()) raw else "")
         continue
       }
       if (keyword == "REM_BLOCK") {
         inRemBlock = true
-        output.add(if (included()) raw else "")
-        continue
-      }
-      if (keyword == "EXTENSION") {
-        inExtension = true
         output.add(if (included()) raw else "")
         continue
       }
@@ -1146,7 +1136,6 @@ class DuckyScriptParser {
       var changed = false
       val next = ArrayList<Pair<Int, String>>(current.size)
       var inRemBlock = false
-      var inExtension = false
       var stringBlockEnd: String? = null
       for ((lineNumber, raw) in current) {
         val trimmed = raw.trim()
@@ -1165,22 +1154,12 @@ class DuckyScriptParser {
           next.add(lineNumber to raw)
           continue
         }
-        if (inExtension) {
-          if (trimmed.equals("END_EXTENSION", ignoreCase = true)) inExtension = false
-          next.add(lineNumber to raw)
-          continue
-        }
         if (keyword == "REM") {
           next.add(lineNumber to raw)
           continue
         }
         if (keyword == "REM_BLOCK") {
           inRemBlock = true
-          next.add(lineNumber to raw)
-          continue
-        }
-        if (keyword == "EXTENSION") {
-          inExtension = true
           next.add(lineNumber to raw)
           continue
         }
@@ -1548,7 +1527,11 @@ class DuckyScriptExecutor(
   }
   private var heldMouseButtonsMask = 0
   private var callDepth = 0
-  private val internalVariables = DuckyScriptVariables(manager::readScriptUsbVariable, manager::scriptKeyStroke)
+  private val internalVariables = DuckyScriptVariables(
+    manager::readScriptUsbVariable,
+    manager::scriptKeyStroke,
+    setConfigCount = manager::setScriptConfigurationCount,
+  )
   private var scriptButtonRegistered = false
   private var buttonBody: List<DuckyCommand>? = null
   private val evaluator = ExpressionEvaluator(internalVariables::read)
@@ -2374,6 +2357,19 @@ class DuckyScriptExecutor(
       }
 
       CommandType.DETECT_OS -> {
+        // The reference OS detection extension re-enumerates the gadget before
+        // it reads the host's probe traffic. Do the same so a payload that
+        // calls DETECT_OS() on an already-warm link still gets a fresh
+        // classification instead of a stale or UNKNOWN result.
+        if (manager.getStatusSnapshot().hostOsDetectionAvailable) {
+          try {
+            if (manager.setAttackModeDetached(true)) {
+              sleepMsCancellable(800L, "Re-enumerating USB for OS detection")
+            }
+          } finally {
+            manager.setAttackModeDetached(false)
+          }
+        }
         waitForPredicateCancellable(10_000L, "Detecting host OS") { !manager.isScriptHostOsPending() }
         setExitCode(0)
       }

@@ -387,24 +387,28 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
     (
       syntax: 'DETECT_OS()',
       description:
-          'Standalone command that waits up to 10 seconds for pending '
-          'host detection. It does not return the OS as an expression or force '
-          'a new detection. Read the OS variable afterward.',
+          'Re-enumerates the USB gadget once when passive host detection is '
+          'available, then waits up to 10 seconds for the probe to finish. It '
+          'does not return the OS as an expression. Read the OS variable '
+          'afterward.',
     ),
     (
       syntax: r'$_OS',
       description:
-          'Read-only host detection result. Use the uppercase symbolic '
-          'constants UNKNOWN (0), WINDOWS (1), MACOS (2), LINUX (3), CHROMEOS (4), '
-          'ANDROID (5), IOS (6). UNKNOWN can mean pending, unavailable, or '
-          'disconnected. This reads the inferred OS, not the manual OS setting.',
+          'Host detection result; writable so payloads and extensions can '
+          'assign an override. Use the uppercase symbolic constants UNKNOWN (0), '
+          'WINDOWS (1), MACOS (2), LINUX (3), CHROMEOS (4), ANDROID (5), IOS (6). '
+          'UNKNOWN can mean pending, unavailable, or disconnected. Reads the '
+          'inferred OS, not the manual OS setting, until a payload assigns it.',
     ),
     (
       syntax:
           'EXTENSION <name> ... END_EXTENSION',
       description:
-          'Accept any extension container and skip its entire body. OS '
-          'detection stays native through DETECT_OS() and the OS variable.',
+          'Extension bodies are parsed as normal code: DEFINEs and '
+          'IF_DEFINED guards inside are honored, functions they declare can be '
+          'called later, and top-level lines run in place. VERSION is accepted '
+          'and ignored; DETECT_OS() stays native.',
     ),
     (
       syntax: r'$_CAPSLOCK_ON, $_NUMLOCK_ON, $_SCROLLLOCK_ON',
@@ -425,9 +429,11 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
     (
       syntax: r'$_HOST_CONFIGURATION_REQUEST_COUNT',
       description:
-          'Read-only weighted USB enumeration count since payload start: one '
+          'Writable weighted USB enumeration count since payload start: one '
           'per SET_CONFIGURATION, plus four for each Microsoft OS-descriptor '
-          'request and each 255-byte configuration-descriptor read.',
+          'request and each 255-byte configuration-descriptor read. Assigning '
+          'a value rebases the count, so payloads can reset it to zero before '
+          'an OS probe.',
     ),
     (
       syntax: r'$_CURRENT_VID, $_CURRENT_PID, $_CURRENT_ATTACKMODE',

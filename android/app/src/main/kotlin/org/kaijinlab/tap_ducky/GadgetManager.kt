@@ -1558,7 +1558,11 @@ class GadgetManager(
   fun estimateDuckyScriptDurationMs(script: String, delayMultiplier: Double = 1.0, layoutId: Int? = null): Long {
     val mapper = layoutId?.let(::KeyboardMapper) ?: keyboardMapper
     val estimator = DuckyScriptEstimator(
-      internalVariables = DuckyScriptVariables(::readScriptUsbVariable, mapper::getStrokeForChar),
+      internalVariables = DuckyScriptVariables(
+        ::readScriptUsbVariable,
+        mapper::getStrokeForChar,
+        setConfigCount = ::setScriptConfigurationCount,
+      ),
       estimateTextDuration = { text, delay -> estimateTypeStringDurationMs(text, delay, mapper) },
       estimateKeyTapDuration = ::estimateKeyTapDurationMs,
       delayMultiplier = delayMultiplier,
@@ -1763,6 +1767,15 @@ class GadgetManager(
   /** Rebase the DuckyScript configuration-request counter at payload start. */
   fun resetScriptConfigurationCount() {
     scriptConfigurationBase = scriptConfigurationRaw
+  }
+
+  /**
+   * Assignable $_HOST_CONFIGURATION_REQUEST_COUNT. Payloads (notably the
+   * official OS_DETECTION extension) reset the count to zero before a probe;
+   * readScriptUsbVariable keeps reporting increments from that base.
+   */
+  fun setScriptConfigurationCount(value: Int) {
+    scriptConfigurationBase = scriptConfigurationRaw - value.coerceIn(0, 65535)
   }
 
   internal fun scriptKeyStroke(character: Char): KeyStroke? = keyboardMapper.getStrokeForChar(character)

@@ -499,10 +499,10 @@ class DuckyScriptValidator {
   static const int _maxScriptRepeats = 20000;
   static const _hostOsVariable = r'$_OS';
   static const readOnlyHak5Variables = {
-    _hostOsVariable, r'$_CURRENT_VID', r'$_CURRENT_PID', r'$_CURRENT_ATTACKMODE',
+    r'$_CURRENT_VID', r'$_CURRENT_PID', r'$_CURRENT_ATTACKMODE',
     r'$_CAPSLOCK_ON', r'$_NUMLOCK_ON', r'$_SCROLLLOCK_ON',
     r'$_SAVED_CAPSLOCK_ON', r'$_SAVED_NUMLOCK_ON', r'$_SAVED_SCROLLLOCK_ON',
-    r'$_RECEIVED_HOST_LOCK_LED_REPLY', r'$_HOST_CONFIGURATION_REQUEST_COUNT',
+    r'$_RECEIVED_HOST_LOCK_LED_REPLY',
     r'$_RANDOM_INT', r'$_RANDOM_SEED', r'$_RANDOM_LOWER_LETTER_KEYCODE',
     r'$_RANDOM_UPPER_LETTER_KEYCODE', r'$_RANDOM_LETTER_KEYCODE',
     r'$_RANDOM_NUMBER_KEYCODE', r'$_RANDOM_SPECIAL_KEYCODE', r'$_RANDOM_CHAR_KEYCODE',
@@ -512,6 +512,7 @@ class DuckyScriptValidator {
   };
   static const _unsignedHak5Variables = {
     r'$_RANDOM_MIN', r'$_RANDOM_MAX', r'$_BUTTON_TIMEOUT', r'$_PAYLOAD_PARSE_SPEED',
+    _hostOsVariable, r'$_HOST_CONFIGURATION_REQUEST_COUNT',
   };
   static const writableHak5Variables = {
     ..._unsignedHak5Variables,
@@ -712,11 +713,6 @@ class DuckyScriptValidator {
       final rawLine = sourceLine.text;
       final trimmed = rawLine.trim();
 
-      if (extensionStart != null) {
-        if (trimmed.toUpperCase() == 'END_EXTENSION') extensionStart = null;
-        continue;
-      }
-
       if (inRemBlock) {
         if (trimmed.toUpperCase() == 'END_REM') {
           inRemBlock = false;
@@ -849,17 +845,27 @@ class DuckyScriptValidator {
           break;
 
         case 'EXTENSION':
-          // Extension bodies are skipped by the engine; any container name
-          // is accepted so third-party payloads validate.
-          extensionStart = lineNum;
+          if (extensionStart != null) {
+            issues.add(ValidationIssue(
+              line: lineNum,
+              severity: IssueSeverity.error,
+              message: 'nested EXTENSION',
+            ));
+          } else {
+            extensionStart = lineNum;
+          }
           break;
 
         case 'END_EXTENSION':
-          issues.add(ValidationIssue(
-            line: lineNum,
-            severity: IssueSeverity.error,
-            message: 'END_EXTENSION without EXTENSION',
-          ));
+          if (extensionStart == null) {
+            issues.add(ValidationIssue(
+              line: lineNum,
+              severity: IssueSeverity.error,
+              message: 'END_EXTENSION without EXTENSION',
+            ));
+          } else {
+            extensionStart = null;
+          }
           break;
 
         case 'REM':
@@ -1808,7 +1814,6 @@ List<String> _applyDefinedGuards(List<String> lines) {
   final frames = <_GuardFrame>[];
   final defines = <String, String>{};
   var inRemBlock = false;
-  var inExtension = false;
   String? stringBlockEnd;
 
   bool included() =>
@@ -1832,22 +1837,12 @@ List<String> _applyDefinedGuards(List<String> lines) {
       output[index] = included() ? raw : '';
       continue;
     }
-    if (inExtension) {
-      if (trimmed.toUpperCase() == 'END_EXTENSION') inExtension = false;
-      output[index] = included() ? raw : '';
-      continue;
-    }
     if (keyword == 'REM') {
       output[index] = included() ? raw : '';
       continue;
     }
     if (keyword == 'REM_BLOCK') {
       inRemBlock = true;
-      output[index] = included() ? raw : '';
-      continue;
-    }
-    if (keyword == 'EXTENSION') {
-      inExtension = true;
       output[index] = included() ? raw : '';
       continue;
     }
@@ -1912,7 +1907,6 @@ List<_SourceLine> _expandInlineRepeats(List<String> lines) {
     var changed = false;
     final next = <_SourceLine>[];
     var inRemBlock = false;
-    var inExtension = false;
     String? stringBlockEnd;
 
     for (final source in current) {
@@ -1932,22 +1926,12 @@ List<_SourceLine> _expandInlineRepeats(List<String> lines) {
         next.add(source);
         continue;
       }
-      if (inExtension) {
-        if (trimmed.toUpperCase() == 'END_EXTENSION') inExtension = false;
-        next.add(source);
-        continue;
-      }
       if (keyword == 'REM') {
         next.add(source);
         continue;
       }
       if (keyword == 'REM_BLOCK') {
         inRemBlock = true;
-        next.add(source);
-        continue;
-      }
-      if (keyword == 'EXTENSION') {
-        inExtension = true;
         next.add(source);
         continue;
       }

@@ -528,11 +528,43 @@ class DuckyScriptParserTest {
   }
 
   @Test
-  fun extensionBodiesAreSkippedForAnyExtensionName() {
+  fun extensionBodiesParseAsNormalCode() {
     val commands = DuckyScriptParser().parse(
-      "EXTENSION THIRD_PARTY\nGLOBE a\nTHIS IS NOT A COMMAND\nEND_EXTENSION\nSTRING kept",
+      """
+      EXTENSION THIRD_PARTY
+      VERSION 1.0
+      DEFINE #GREETING HELLO
+      FUNCTION SAY_EXT()
+        STRINGLN #GREETING
+      END_FUNCTION
+      GLOBE a
+      END_EXTENSION
+      STRING kept
+      SAY_EXT()
+      """.trimIndent(),
     )
-    assertEquals(listOf(DuckyCommand(CommandType.STRING, listOf("kept"), 5)), commands)
+    assertEquals(
+      listOf(
+        CommandType.FUNCTION, CommandType.STRINGLN, CommandType.END_FUNCTION,
+        CommandType.GLOBE, CommandType.STRING, CommandType.CALL_FUNCTION,
+      ),
+      commands.map { it.type },
+    )
+    assertEquals(listOf("HELLO"), commands[1].args)
+    assertEquals(listOf("kept"), commands[4].args)
+  }
+
+  @Test
+  fun extensionBlocksMustNestCorrectly() {
+    for (script in listOf(
+      "EXTENSION ONE\nEXTENSION TWO\nEND_EXTENSION\nEND_EXTENSION",
+      "END_EXTENSION",
+      "EXTENSION ONE\nSTRING unterminated",
+    )) {
+      assertThrows(script, IllegalArgumentException::class.java) {
+        DuckyScriptParser().parse(script)
+      }
+    }
   }
 
   @Test

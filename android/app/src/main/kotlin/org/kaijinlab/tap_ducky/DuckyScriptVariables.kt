@@ -38,6 +38,7 @@ internal class DuckyScriptVariables(
   private val readUsb: (String) -> Int?,
   private val strokeFor: (Char) -> KeyStroke?,
   private val seed: Int = Random.Default.nextInt(65536),
+  private val setConfigCount: (Int) -> Unit = {},
 ) {
   private val random = Random(seed)
   private var randomMin = 0
@@ -54,6 +55,7 @@ internal class DuckyScriptVariables(
   private var buttonTimeoutMs = 1000
   private var lastButtonPressMs: Long? = null
   private var parseSpeedMs = 0
+  private var osOverride: Int? = null
 
   @Synchronized fun recordButtonPress(elapsedMs: Long) {
     lastButtonPressMs = elapsedMs
@@ -107,6 +109,7 @@ internal class DuckyScriptVariables(
     lastButtonPressMs = null
     injectingLedsEnabled = true
     systemLedsEnabled = true
+    osOverride = null
   }
 
   @Synchronized fun read(name: String): Int? = when (name) {
@@ -117,6 +120,8 @@ internal class DuckyScriptVariables(
     BUTTON_PUSH_RECEIVED -> if (buttonPressed) 1 else 0
     "\$_BUTTON_TIMEOUT" -> buttonTimeoutMs
     "\$_PAYLOAD_PARSE_SPEED" -> parseSpeedMs
+    DuckyScriptHostOs.variable -> osOverride ?: readUsb(name)
+      ?: throw DuckyVariableException("$name is unavailable for the current USB gadget")
     "\$_RANDOM_MIN" -> randomMin
     "\$_RANDOM_MAX" -> randomMax
     "\$_RANDOM_SEED" -> seed
@@ -155,6 +160,18 @@ internal class DuckyScriptVariables(
         if (!buttonCallbackEnabled) buttonCallbackPending = false
       }
       BUTTON_PUSH_RECEIVED -> buttonPressed = value != 0
+      DuckyScriptHostOs.variable -> {
+        if (value !in 0..65535) {
+          throw DuckyVariableException("$name requires a value from 0 to 65535, got $value")
+        }
+        osOverride = value
+      }
+      "\$_HOST_CONFIGURATION_REQUEST_COUNT" -> {
+        if (value !in 0..65535) {
+          throw DuckyVariableException("$name requires a value from 0 to 65535, got $value")
+        }
+        setConfigCount(value)
+      }
       "\$_BUTTON_TIMEOUT", "\$_RANDOM_MIN", "\$_RANDOM_MAX", "\$_PAYLOAD_PARSE_SPEED" -> {
         if (value !in 0..65535) {
           throw DuckyVariableException("$name requires a value from 0 to 65535, got $value")
@@ -205,7 +222,10 @@ internal class DuckyScriptVariables(
       "\$_SAVED_CAPSLOCK_ON", "\$_SAVED_NUMLOCK_ON", "\$_SAVED_SCROLLLOCK_ON",
       "\$_RECEIVED_HOST_LOCK_LED_REPLY", "\$_HOST_CONFIGURATION_REQUEST_COUNT",
     )
-    val readOnly = usbVariables + randomKeySets.keys + randomAsciiSets.keys +
+    val writableUsbVariables = setOf(
+      DuckyScriptHostOs.variable, "\$_HOST_CONFIGURATION_REQUEST_COUNT",
+    )
+    val readOnly = (usbVariables - writableUsbVariables) + randomKeySets.keys + randomAsciiSets.keys +
       setOf("\$_RANDOM_INT", "\$_RANDOM_SEED", "\$_RANDOM_UINT16")
     val unavailable = setOf(
       "\$_STORAGE_LEDS_ENABLED",
@@ -218,7 +238,7 @@ internal class DuckyScriptVariables(
     val reserved = readOnly + unavailable + setOf(
       BUTTON_ENABLED, BUTTON_USER_DEFINED, BUTTON_PUSH_RECEIVED, "\$_BUTTON_TIMEOUT",
       "\$_RANDOM_MIN", "\$_RANDOM_MAX", INJECTING_LEDS_ENABLED, SYSTEM_LEDS_ENABLED,
-      "\$_PAYLOAD_PARSE_SPEED",
+      "\$_PAYLOAD_PARSE_SPEED", DuckyScriptHostOs.variable, "\$_HOST_CONFIGURATION_REQUEST_COUNT",
     )
   }
 }

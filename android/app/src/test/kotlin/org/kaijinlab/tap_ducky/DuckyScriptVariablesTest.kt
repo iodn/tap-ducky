@@ -12,12 +12,18 @@ class DuckyScriptVariablesTest {
   @Test
   fun verifiesReadAndWritePermissionsForAllKnownHak5Variables() {
     val keyboard = KeyboardMapper(KeyboardLayout.LAYOUT_US)
-    val variables = DuckyScriptVariables({ 1 }, keyboard::getStrokeForChar, seed = 42)
+    var configCount = 5
+    val variables = DuckyScriptVariables(
+      { name -> if (name == "\$_HOST_CONFIGURATION_REQUEST_COUNT") configCount else 1 },
+      keyboard::getStrokeForChar,
+      seed = 42,
+      setConfigCount = { configCount = it },
+    )
     val readOnly = DuckyScriptVariables.readOnly
     val unavailable = DuckyScriptVariables.unavailable
     val writable = DuckyScriptVariables.reserved - readOnly - unavailable
-    assertEquals(27, readOnly.size)
-    assertEquals(9, writable.size)
+    assertEquals(25, readOnly.size)
+    assertEquals(11, writable.size)
     assertEquals(12, unavailable.size)
     assertEquals(48, DuckyScriptVariables.reserved.size)
 
@@ -34,6 +40,30 @@ class DuckyScriptVariablesTest {
       assertThrows(name, DuckyVariableException::class.java) { variables.read(name) }
       assertThrows(name, DuckyVariableException::class.java) { variables.write(name, 0) }
     }
+  }
+
+  @Test
+  fun assigningTheOsVariableOverridesDetectionUntilRestart() {
+    val detected = DuckyScriptHostOs.constant("WINDOWS")!!
+    val variables = DuckyScriptVariables({ detected }, { null })
+    assertEquals(detected, variables.read(DuckyScriptHostOs.variable))
+    assertTrue(variables.write(DuckyScriptHostOs.variable, DuckyScriptHostOs.constant("LINUX")!!))
+    assertEquals(DuckyScriptHostOs.constant("LINUX"), variables.read(DuckyScriptHostOs.variable))
+    variables.resetForRestart()
+    assertEquals(detected, variables.read(DuckyScriptHostOs.variable))
+  }
+
+  @Test
+  fun assigningTheConfigurationCountRebasesReads() {
+    var count = 9
+    val variables = DuckyScriptVariables(
+      { name -> if (name == "\$_HOST_CONFIGURATION_REQUEST_COUNT") count else null },
+      { null },
+      setConfigCount = { count = it },
+    )
+    assertEquals(9, variables.read("\$_HOST_CONFIGURATION_REQUEST_COUNT"))
+    assertTrue(variables.write("\$_HOST_CONFIGURATION_REQUEST_COUNT", 0))
+    assertEquals(0, variables.read("\$_HOST_CONFIGURATION_REQUEST_COUNT"))
   }
 
   @Test

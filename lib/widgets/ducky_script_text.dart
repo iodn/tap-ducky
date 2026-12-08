@@ -93,9 +93,6 @@ List<_Token> _tokenize(String source) {
     if (command == 'REM_BLOCK') {
       end = 'END_REM';
       tokens.add((rest, _Kind.comment));
-    } else if (command == 'EXTENSION') {
-      end = 'END_EXTENSION';
-      tokens.add((rest, _Kind.comment));
     } else if (DuckyScriptValidator.stringContainerFor(command) != null) {
       final container = DuckyScriptValidator.stringContainerFor(command)!;
       if (rest.trim().isEmpty) end = 'END_$container';
