@@ -309,7 +309,10 @@ class DuckyScriptVariablesTest {
   @Test
   fun exfilModeToggleDrivesTheReflectionCallback() {
     val states = mutableListOf<Boolean>()
-    val variables = DuckyScriptVariables({ null }, { null }, setExfilReflection = { states.add(it) })
+    val variables = DuckyScriptVariables({ null }, { null }, setExfilReflection = {
+      states.add(it)
+      true
+    })
     assertEquals(0, variables.read("\$_EXFIL_MODE_ENABLED"))
     assertTrue(variables.write("\$_EXFIL_MODE_ENABLED", 1))
     assertEquals(1, variables.read("\$_EXFIL_MODE_ENABLED"))

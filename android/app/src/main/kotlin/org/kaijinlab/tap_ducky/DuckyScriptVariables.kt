@@ -39,7 +39,7 @@ internal class DuckyScriptVariables(
   private val strokeFor: (Char) -> KeyStroke?,
   private val seed: Int = Random.Default.nextInt(65536),
   private val setConfigCount: (Int) -> Unit = {},
-  private val setExfilReflection: (Boolean) -> Unit = {},
+  private val setExfilReflection: (Boolean) -> Boolean = { true },
 ) {
   private val random = Random(seed)
   private var randomMin = 0
@@ -245,9 +245,8 @@ internal class DuckyScriptVariables(
       "\$_LED_SHOW_STORAGE_ACTIVITY" -> ledShowStorageActivity = value != 0
       "\$_EXFIL_MODE_ENABLED" -> {
         val enabled = value != 0
-        if (enabled != exfilModeEnabled) {
+        if (enabled != exfilModeEnabled && setExfilReflection(enabled)) {
           exfilModeEnabled = enabled
-          setExfilReflection(enabled)
         }
       }
       "\$_BUTTON_TIMEOUT", "\$_RANDOM_MIN", "\$_RANDOM_MAX", "\$_PAYLOAD_PARSE_SPEED" -> {

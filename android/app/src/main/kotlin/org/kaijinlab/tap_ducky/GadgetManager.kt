@@ -51,11 +51,20 @@ class GadgetManager(
     val result = root.exec(
       """
       set -e
-      if [ ! -f '$STORAGE_WORK_IMAGE' ]; then
-        cp '$storageMasterPath' '$STORAGE_WORK_IMAGE'
+      WORK='$STORAGE_WORK_IMAGE'
+      MASTER='$storageMasterPath'
+      VALID=0
+      if [ -f "${'$'}WORK" ] && [ "${'$'}(wc -c < "${'$'}WORK")" = "${'$'}(wc -c < "${'$'}MASTER")" ] &&
+        dd if="${'$'}WORK" bs=1 skip=54 count=8 2>/dev/null | grep -q FAT16; then
+        VALID=1
       fi
-      chmod 600 '$STORAGE_WORK_IMAGE' 2>/dev/null || true
-      [ -f '$STORAGE_WORK_IMAGE' ]
+      if [ "${'$'}VALID" = 0 ]; then
+        rm -f "${'$'}WORK.tmp"
+        cp "${'$'}MASTER" "${'$'}WORK.tmp"
+        mv "${'$'}WORK.tmp" "${'$'}WORK"
+      fi
+      chmod 600 "${'$'}WORK" 2>/dev/null || true
+      [ -f "${'$'}WORK" ]
       """.trimIndent(),
       timeoutSec = 20,
     )
@@ -71,7 +80,9 @@ class GadgetManager(
     val result = root.exec(
       """
       if [ -f '$STORAGE_WORK_IMAGE' ]; then
-        cp '$STORAGE_WORK_IMAGE' '$storageMasterPath' && rm -f '$STORAGE_WORK_IMAGE'
+        cp '$STORAGE_WORK_IMAGE' '$storageMasterPath.tmp' &&
+          mv '$storageMasterPath.tmp' '$storageMasterPath' &&
+          rm -f '$STORAGE_WORK_IMAGE'
       fi
       """.trimIndent(),
       timeoutSec = 20,
@@ -101,7 +112,7 @@ class GadgetManager(
   private var hostConfigurationRequestCount: Int = 0
   @Volatile private var scriptConfigurationRaw: Int = 0
   @Volatile private var scriptConfigurationBase: Int = 0
-  @Volatile private var attackModeDetached = false
+  @Volatile private var attackModeDetached = prefs.attackModeDetached
   @Volatile private var attackModeStorage = false
   @Volatile private var attackModeBaseline: AttackModeIdentity? = null
   @Volatile private var attackModeIdentity: AttackModeIdentity? = null
@@ -662,6 +673,7 @@ class GadgetManager(
       // A previous payload may have ended while ATTACKMODE OFF left the port
       // disconnected. Reconnect before this session can use the gadget again.
       attackModeDetached = !reattachAttackModeUsb()
+      prefs.setAttackModeDetached(attackModeDetached)
     }
     statusRef.updateAndGet { it.copy(usbRestorePhase = null) }
     prefs.desiredRole = profile.roleType
@@ -894,7 +906,7 @@ class GadgetManager(
 
   @Synchronized
   fun deactivate() {
-    val wasDetached = attackModeDetached
+    val wasDetached = attackModeDetached || prefs.attackModeDetached
     // Capture the controller before restoreStockUsb() clears session artifacts.
     val detachedGadgetDir = prefs.pendingGadgetDir ?: prefs.activeGadgetDir
     val detachedUdc = prefs.sharedController ?: prefs.originalStockUdc ?: ""
@@ -918,7 +930,7 @@ class GadgetManager(
     setExfilReflectionEnabled(false)
     releaseHeldInputBestEffort()
     val spoofedIdentity = attackModeIdentity
-    if (attackModeStorage) {
+    if (attackModeStorage || prefs.storageLunAttached) {
       // Detaching the LUN needs the gadget unbound. When an identity was
       // spoofed as well, restore the baseline in the same re-enumeration.
       val result = if (detachedGadgetDir != null) {
@@ -969,6 +981,7 @@ class GadgetManager(
     if (wasDetached) {
       // Disarming must not leave the phone's USB port dead after ATTACKMODE OFF.
       attackModeDetached = !reattachAttackModeUsb(detachedGadgetDir, detachedUdc)
+      prefs.setAttackModeDetached(attackModeDetached)
     }
     attackModeBaseline = null
     savedAttackModeIdentity = null
@@ -1333,38 +1346,50 @@ class GadgetManager(
    * CapsLock changes as 0 bits, packed MSB-first into loot.bin to match the
    * reference encoders. ScrollLock terminates the transmission and is not data.
    */
-  internal fun setExfilReflectionEnabled(enabled: Boolean) {
+  internal fun setExfilReflectionEnabled(enabled: Boolean): Boolean {
     synchronized(exfilReflectionLock) {
-      if (enabled) startExfilReflectionLocked() else stopExfilReflectionLocked()
+      return if (enabled) {
+        startExfilReflectionLocked()
+      } else {
+        stopExfilReflectionLocked()
+        true
+      }
     }
   }
 
-  private fun startExfilReflectionLocked() {
-    if (exfilReflectionProcess != null) return
+  private fun startExfilReflectionLocked(): Boolean {
+    if (exfilReflectionProcess != null) return true
     if (!prefs.armed) {
       log.logError("exfil", "Keystroke reflection requires an armed session")
-      return
+      return false
     }
     val path = prefs.activeKeyboardDev
     if (path == null || !path.matches(Regex("/dev/hidg[0-9]+"))) {
       log.logError("exfil", "No HID OUT device is available for keystroke reflection")
-      return
+      return false
     }
     val baseline = scriptLockBits(force = true)
+    if (baseline == null) {
+      log.log("exfil", "No lock baseline yet; the first reflected toggle will be discarded")
+    }
     val packer = ReflectionBitPacker(::appendReflectionByte)
+    val appPid = android.os.Process.myPid()
     val script = """
+      APP=$appPid
       S=/data/local/tmp/tapducky-reflection.stop
       rm -f ${'$'}S
-      while [ ! -f ${'$'}S ]; do
+      while [ -d "/proc/${'$'}APP" ] && [ ! -f "${'$'}S" ]; do
         timeout 0.2 dd if='$path' bs=1 count=1 2>/dev/null
       done
-      rm -f ${'$'}S
+      rm -f "${'$'}S"
     """.trimIndent()
     val process = try {
-      ProcessBuilder("su", "-c", script).redirectErrorStream(true).start()
+      ProcessBuilder("su", "-c", script)
+        .redirectError(File("/dev/null"))
+        .start()
     } catch (t: Throwable) {
       log.logError("exfil", "Could not start keystroke reflection: ${t.message}")
-      return
+      return false
     }
     exfilReflectionProcess = process
     exfilReflectionPacker = packer
@@ -1393,6 +1418,11 @@ class GadgetManager(
         }
       } catch (_: Throwable) {
       } finally {
+        if (exfilReflectionProcess === process) {
+          exfilReflectionProcess = null
+          exfilReflectionThread = null
+          exfilReflectionPacker = null
+        }
         val pending = packer.pendingBits()
         if (pending > 0) {
           log.log("exfil", "Reflection ended with $pending pending bits dropped")
@@ -1405,6 +1435,7 @@ class GadgetManager(
     }
     exfilReflectionThread = thread
     log.log("exfil", "Keystroke reflection enabled on $path")
+    return true
   }
 
   private fun stopExfilReflectionLocked() {
@@ -1558,6 +1589,7 @@ class GadgetManager(
     }
     attackModeDetached = false
     attackModeStorage = storage
+    prefs.setAttackModeDetached(false)
     prefs.setStorageLunAttached(storage)
     if (!storage) syncStorageWorkImage()
     attackModeIdentity = if (identity == baseline) null else identity
@@ -1630,9 +1662,11 @@ class GadgetManager(
     if (detached) releaseHeldInputBestEffort()
     val result = root.exec(
       buildAttackModeUsbScript(detached = detached, gadgetDir = gadgetDir, udcHint = udc),
-      timeoutSec = 10,
+      timeoutSec = 20,
     )
-    if (!result.ok) {
+    val completed = result.ok || result.stdout.contains("soft_connect:") ||
+      result.stdout.contains("udc_bind:") || result.stdout.contains("already_bound:")
+    if (!completed) {
       log.logError(
         "attackmode",
         "Could not ${if (detached) "detach" else "rebind"} the USB gadget: ${result.stderr.trim()}",
@@ -1640,6 +1674,7 @@ class GadgetManager(
       return false
     }
     attackModeDetached = detached
+    prefs.setAttackModeDetached(detached)
     val mechanism = result.stdout.trim().lineSequence().lastOrNull().orEmpty()
     log.log(
       "attackmode",
@@ -1824,7 +1859,6 @@ class GadgetManager(
       internalVariables = DuckyScriptVariables(
         ::readScriptUsbVariable,
         mapper::getStrokeForChar,
-        setConfigCount = ::setScriptConfigurationCount,
       ),
       estimateTextDuration = { text, delay -> estimateTypeStringDurationMs(text, delay, mapper) },
       estimateKeyTapDuration = ::estimateKeyTapDurationMs,

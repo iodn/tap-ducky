@@ -846,6 +846,65 @@ class DuckyScriptValidator {
           }
           break;
 
+        case 'ATTACKMODE': {
+          bool validHex(String value) {
+            var text = value;
+            if (text.length >= 2 &&
+                (text.startsWith('0x') || text.startsWith('0X'))) {
+              text = text.substring(2);
+            }
+            if (text.isEmpty || text.length > 4) return false;
+            return RegExp(r'^[0-9a-fA-F]+$').hasMatch(text);
+          }
+
+          final tokens = expanded
+              .split(RegExp(r'\s+'))
+              .where((token) => token.isNotEmpty)
+              .skip(1);
+          for (final raw in tokens) {
+            final token = raw.toUpperCase();
+            if (token == 'HID' || token == 'OFF' || token == 'STORAGE') {
+              continue;
+            }
+            if (token == 'SERIAL' ||
+                token == 'RNDIS' ||
+                token.startsWith('RNDIS_') ||
+                token == 'ECM_ETHERNET') {
+              issues.add(ValidationIssue(
+                line: lineNum,
+                severity: IssueSeverity.warning,
+                message: 'ATTACKMODE $raw is unavailable; HID stays enabled',
+              ));
+              continue;
+            }
+            if (token.startsWith('VID_') || token.startsWith('PID_')) {
+              final value = raw.substring(4);
+              final valid = value.toUpperCase() == 'RANDOM' ||
+                  (value.startsWith(r'$') && value.length > 1) ||
+                  validHex(value);
+              if (!valid) {
+                issues.add(ValidationIssue(
+                  line: lineNum,
+                  severity: IssueSeverity.error,
+                  message: "unsupported ATTACKMODE token '$raw'",
+                ));
+              }
+              continue;
+            }
+            if (token.startsWith('MAN_') ||
+                token.startsWith('PROD_') ||
+                token.startsWith('SERIAL_')) {
+              continue;
+            }
+            issues.add(ValidationIssue(
+              line: lineNum,
+              severity: IssueSeverity.error,
+              message: "unsupported ATTACKMODE token '$raw'",
+            ));
+          }
+          break;
+        }
+
         case 'EXTENSION':
           if (extensionStart != null) {
             issues.add(ValidationIssue(

@@ -110,6 +110,14 @@ class Prefs(context: Context) {
     sp.edit().putBoolean(KEY_STORAGE_LUN_ATTACHED, attached).apply()
   }
 
+  /** True while ATTACKMODE OFF left the USB data lines disconnected. */
+  val attackModeDetached: Boolean
+    get() = sp.getBoolean(KEY_ATTACKMODE_DETACHED, false)
+
+  fun setAttackModeDetached(detached: Boolean) {
+    sp.edit().putBoolean(KEY_ATTACKMODE_DETACHED, detached).apply()
+  }
+
   val pendingSeparateGadget: Boolean
     get() = sp.getBoolean(KEY_PENDING_SEPARATE_GADGET, false)
 
@@ -308,6 +316,7 @@ class Prefs(context: Context) {
     private const val KEY_PENDING_PROFILE_ID = "pending_profile_id"
     private const val KEY_SHARED_CONTROLLER = "shared_controller"
     private const val KEY_STORAGE_LUN_ATTACHED = "storage_lun_attached"
+    private const val KEY_ATTACKMODE_DETACHED = "attackmode_detached"
     private const val KEY_ORIGINAL_STOCK_UDC = "original_stock_udc"
     private const val KEY_ORIGINAL_STOCK_LAYOUT = "original_stock_layout"
     private const val KEY_ACTIVE_ROLE_TYPE = "active_role_type"

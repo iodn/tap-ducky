@@ -180,6 +180,7 @@ class AttackModeTest {
     assertTrue(script.contains("> \"\$D/serialnumber\""))
     assertTrue(script.contains("printf disconnect > \"\$SC\""))
     assertTrue(script.contains("printf connect > \"\$SC\""))
+    assertTrue(script.contains("trap cleanup EXIT"))
     assertTrue(script.contains("echo '' > \"\$G/UDC\""))
     assertTrue(script.contains("printf '%s' \"\$BIND\" > \"\$G/UDC\""))
     assertTrue(script.contains("reenumerated:identity:\$BIND"))

@@ -441,6 +441,23 @@ private fun buildAttackModeReenumerateScript(
   if [ -n "${'$'}U" ] && [ -e "${'$'}SC" ] && printf disconnect > "${'$'}SC" 2>/dev/null; then
     MODE=soft
   fi
+  cleanup() {
+    rc=${'$'}?
+    trap - EXIT
+    if [ "${'$'}rc" -ne 0 ]; then
+      if [ -z "${'$'}(cat "${'$'}G/UDC" 2>/dev/null)" ]; then
+        BIND='$udcHint'
+        [ -n "${'$'}BIND" ] || BIND="${'$'}U"
+        [ -n "${'$'}BIND" ] || exit "${'$'}rc"
+        printf '%s' "${'$'}BIND" > "${'$'}G/UDC" 2>/dev/null || true
+      fi
+      if [ "${'$'}MODE" = "soft" ]; then
+        printf connect > "${'$'}SC" 2>/dev/null || true
+      fi
+    fi
+    exit "${'$'}rc"
+  }
+  trap cleanup EXIT
   echo '' > "${'$'}G/UDC"
   $body
   BIND='$udcHint'

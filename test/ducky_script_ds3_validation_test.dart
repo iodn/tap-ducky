@@ -67,6 +67,25 @@ void main() {
     );
   });
 
+  test('validates ATTACKMODE operands like the engine', () {
+    final validator = DuckyScriptValidator();
+    for (final script in ['ATTACKMODE HDI', 'ATTACKMODE HID VID_12345', 'ATTACKMODE PID_']) {
+      expect(validator.validate(script).hasErrors, isTrue, reason: script);
+    }
+    for (final script in [
+      'ATTACKMODE HID',
+      'ATTACKMODE OFF',
+      'ATTACKMODE HID STORAGE',
+      'ATTACKMODE VID_RANDOM PID_0x1234',
+      r'ATTACKMODE VID_$vid MAN_Acme PROD_Keyboard SERIAL_123',
+    ]) {
+      expect(validator.validate(script).hasErrors, isFalse, reason: script);
+    }
+    final rndis = validator.validate('ATTACKMODE RNDIS');
+    expect(rndis.hasErrors, isFalse);
+    expect(rndis.hasWarnings, isTrue);
+  });
+
   test('accepts parenthesized and brace control-flow closers', () {
     final result = DuckyScriptValidator().validate(
       'IF(1) {\nSTRING A\n}\nWHILE (1)\nDELAY 1\nEND_WHILE()',
