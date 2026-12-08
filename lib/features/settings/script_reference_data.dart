@@ -437,10 +437,19 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
           'or HID plus storage (3). Reads fail when the needed state cannot be verified.',
     ),
     (
-      syntax: 'ATTACKMODE (ATTACK_MODE)',
+      syntax: 'ATTACKMODE (ATTACK_MODE) mode, VID_xxxx, PID_xxxx, MAN_name, PROD_name, SERIAL_value',
       description:
-          'Recognized for compatibility but does not change USB mode in '
-          'this build. Do not rely on it to configure the USB session.',
+          'HID and OFF reconfigure the armed USB session at runtime. Identity '
+          'operands accept 1-4 hex digits, variables, or RANDOM and make the '
+          'host re-enumerate; omitted fields keep the session baseline. '
+          'STORAGE, SERIAL, RNDIS and ECM tokens are accepted but keep HID '
+          'because a phone cannot provide those functions.',
+    ),
+    (
+      syntax: 'SAVE_ATTACKMODE / RESTORE_ATTACKMODE',
+      description:
+          'Save the current USB mode and identity for the session or restore '
+          'the last saved state, matching DuckyScript 3.0.',
     ),
     (
       syntax: 'EXFIL expression / EXFIL_DELAY ms',

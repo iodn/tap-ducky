@@ -5,6 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.random.Random
 
 class AttackModeTest {
   @Test
@@ -108,4 +109,104 @@ class AttackModeTest {
     assertTrue(script.contains("[ -n \"\$U\" ] || U='16751000.usb0'"))
     assertTrue(script.contains("[ -n '16751000.usb0' ] || exit 1"))
   }
+
+  @Test
+  fun identityDefaultsToTheSessionBaseline() {
+    val spec = parseAttackModeSpec(listOf("HID"), 1)
+    val identity = resolveAttackModeIdentity(spec, baseline, 1, { null })
+    assertEquals(baseline, identity)
+  }
+
+  @Test
+  fun zeroVidAndPidKeepTheBaseline() {
+    val spec = parseAttackModeSpec(listOf("HID", "VID_0", "PID_0x0000"), 1)
+    val identity = resolveAttackModeIdentity(spec, baseline, 1, { null })
+    assertEquals(baseline.vid, identity.vid)
+    assertEquals(baseline.pid, identity.pid)
+  }
+
+  @Test
+  fun identityOperandsResolveVariables() {
+    val spec = parseAttackModeSpec(listOf("VID_\$V", "PID_\$P"), 1)
+    val values = mapOf("\$V" to 0xABCD, "\$P" to 0)
+    val identity = resolveAttackModeIdentity(spec, baseline, 1, { values[it] })
+    assertEquals(0xABCD, identity.vid)
+    assertEquals(baseline.pid, identity.pid)
+  }
+
+  @Test
+  fun undefinedOrOutOfRangeVariablesAreErrors() {
+    val undefined = parseAttackModeSpec(listOf("VID_\$MISSING"), 4)
+    val error = assertThrows(IllegalArgumentException::class.java) {
+      resolveAttackModeIdentity(undefined, baseline, 4, { null })
+    }
+    assertTrue(error.message?.contains("not defined") == true)
+
+    val outOfRange = parseAttackModeSpec(listOf("PID_\$BIG"), 2)
+    val rangeError = assertThrows(IllegalArgumentException::class.java) {
+      resolveAttackModeIdentity(outOfRange, baseline, 2, { 0x10000 })
+    }
+    assertTrue(rangeError.message?.contains("out of range") == true)
+  }
+
+  @Test
+  fun randomOperandsUseDocumentedShapes() {
+    val spec = parseAttackModeSpec(
+      listOf("VID_RANDOM", "PID_RANDOM", "MAN_RANDOM", "PROD_RANDOM", "SERIAL_RANDOM"),
+      1,
+    )
+    val identity = resolveAttackModeIdentity(spec, baseline, 1, { null }, Random(1234))
+    assertTrue(identity.vid in 1..0xFFFE)
+    assertTrue(identity.pid in 1..0xFFFE)
+    assertTrue(identity.manufacturer.matches(Regex("[A-Za-z0-9]{12}")))
+    assertTrue(identity.product.matches(Regex("[A-Za-z0-9]{12}")))
+    assertTrue(identity.serial.matches(Regex("[0-9]{12}")))
+  }
+
+  @Test
+  fun identityScriptRewritesDescriptorsAndReenumerates() {
+    val identity = AttackModeIdentity(0x1234, 0x5678, "Acme", "Keyboard", "ABC123")
+    val script = buildAttackModeIdentityUsbScript("g1", "16751000.usb0", identity)
+    assertTrue(script.contains("printf '%s\\n' '0x1234' > \"\$G/idVendor\""))
+    assertTrue(script.contains("printf '%s\\n' '0x5678' > \"\$G/idProduct\""))
+    assertTrue(script.contains("> \"\$D/manufacturer\""))
+    assertTrue(script.contains("> \"\$D/product\""))
+    assertTrue(script.contains("> \"\$D/serialnumber\""))
+    assertTrue(script.contains("printf disconnect > \"\$SC\""))
+    assertTrue(script.contains("printf connect > \"\$SC\""))
+    assertTrue(script.contains("echo '' > \"\$G/UDC\""))
+    assertTrue(script.contains("printf '%s' \"\$BIND\" > \"\$G/UDC\""))
+    assertTrue(script.contains("reenumerated:identity:\$BIND"))
+  }
+
+  @Test
+  fun identityWriteOnlyScriptLeavesThePortConnected() {
+    val identity = AttackModeIdentity(0x1234, 0x5678, "Acme", "Keyboard", "ABC123")
+    val script = buildAttackModeIdentityUsbScript("g1", "16751000.usb0", identity, reconnect = false)
+    assertTrue(script.contains("> \"\$G/idVendor\""))
+    assertTrue(!script.contains("printf disconnect"))
+    assertTrue(!script.contains("MODE=udc"))
+  }
+
+  @Test
+  fun identityScriptShellEscapesStringDescriptors() {
+    val identity = AttackModeIdentity(0x1234, 0x5678, "Ac'me", "Key board", "ABC")
+    val script = buildAttackModeIdentityUsbScript("g1", "udc0", identity, reconnect = false)
+    assertTrue(script.contains("'Ac'\"'\"'me'"))
+    assertTrue(script.contains("'Key board'"))
+  }
+
+  @Test
+  fun identitySnapshotParsesConfigfsValuesAndDefaults() {
+    val parsed = parseAttackModeIdentitySnapshot(
+      "vid=0x339b\npid=0x201c\nman=KaijinLab\nprod=TapDucky\nser=TD-1\n",
+    )
+    assertEquals(AttackModeIdentity(0x339b, 0x201c, "KaijinLab", "TapDucky", "TD-1"), parsed)
+
+    val defaults = parseAttackModeIdentitySnapshot("vid=1\npid=2\n")
+    assertEquals(AttackModeIdentity(1, 2, "USB Input Device", "USB Input Device", "111111111111"), defaults)
+    assertNull(parseAttackModeIdentitySnapshot("man=Only\n"))
+  }
+
+  private val baseline = AttackModeIdentity(0x046D, 0xC31C, "Logitech", "Keyboard", "123456789012")
 }

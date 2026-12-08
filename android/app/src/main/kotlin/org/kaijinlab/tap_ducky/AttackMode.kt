@@ -1,6 +1,7 @@
 package org.kaijinlab.tap_ducky
 
 import java.util.Locale
+import kotlin.random.Random
 
 /**
  * Validated ATTACKMODE operands. The runtime keeps the same shape as the
@@ -170,5 +171,200 @@ internal fun buildAttackModeUsbScript(
       exit 0
     fi
     $fallback
+  """.trimIndent()
+}
+
+/** USB identity applied by an ATTACKMODE command. */
+data class AttackModeIdentity(
+  val vid: Int,
+  val pid: Int,
+  val manufacturer: String,
+  val product: String,
+  val serial: String,
+)
+
+/**
+ * Resolve one ATTACKMODE identity against the session baseline.
+ *
+ * Every command starts from the baseline identity, omitted fields fall back to
+ * it, and an explicit zero VID/PID keeps the baseline value, matching the
+ * reference runner. Variables are numeric in this engine; out-of-range or
+ * undefined variables are hard errors.
+ */
+internal fun resolveAttackModeIdentity(
+  spec: AttackModeSpec,
+  baseline: AttackModeIdentity,
+  lineNumber: Int,
+  readVariable: (String) -> Int?,
+  random: Random = Random.Default,
+): AttackModeIdentity {
+  fun fail(message: String): Nothing =
+    throw IllegalArgumentException("Line $lineNumber: $message")
+
+  fun resolveWord(kind: String, literal: Int?, variable: String?, isRandom: Boolean, base: Int): Int {
+    val value = when {
+      isRandom -> random.nextInt(1, 0xFFFF)
+      literal != null -> literal
+      variable != null -> {
+        val resolved = readVariable(variable)
+          ?: fail("ATTACKMODE $kind variable $variable is not defined")
+        if (resolved < 0 || resolved > 0xFFFF) {
+          fail("ATTACKMODE $kind value $resolved is out of range")
+        }
+        resolved
+      }
+      else -> base
+    }
+    return if (value == 0) base else value
+  }
+
+  fun resolveText(
+    literal: String?,
+    isRandom: Boolean,
+    length: Int,
+    digitsOnly: Boolean,
+    base: String,
+  ): String = when {
+    isRandom -> if (digitsOnly) randomDigits(random, length) else randomAlphanumeric(random, length)
+    literal != null -> literal
+    else -> base
+  }
+
+  return AttackModeIdentity(
+    vid = resolveWord("VID_", spec.vid, spec.vidVariable, spec.vidRandom, baseline.vid),
+    pid = resolveWord("PID_", spec.pid, spec.pidVariable, spec.pidRandom, baseline.pid),
+    manufacturer = resolveText(spec.manufacturer, spec.manufacturerRandom, 12, false, baseline.manufacturer),
+    product = resolveText(spec.product, spec.productRandom, 12, false, baseline.product),
+    serial = resolveText(spec.serial, spec.serialRandom, 12, true, baseline.serial),
+  )
+}
+
+private const val RANDOM_ALPHANUMERIC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+private fun randomAlphanumeric(random: Random, length: Int): String =
+  buildString(length) {
+    repeat(length) { append(RANDOM_ALPHANUMERIC[random.nextInt(RANDOM_ALPHANUMERIC.length)]) }
+  }
+
+private fun randomDigits(random: Random, length: Int): String =
+  buildString(length) {
+    repeat(length) { append(('0' + random.nextInt(10))) }
+  }
+
+/**
+ * Read the prepared gadget's current identity. Used to capture the session
+ * baseline before the first ATTACKMODE can change it.
+ */
+internal fun buildAttackModeIdentityReadScript(gadgetDir: String): String = """
+  set -e
+  B=""
+  for base in /config/usb_gadget /sys/kernel/config/usb_gadget; do
+    if [ -d "${'$'}base" ]; then B="${'$'}base"; break; fi
+  done
+  [ -n "${'$'}B" ]
+  G="${'$'}B/$gadgetDir"
+  D="${'$'}G/strings/0x409"
+  [ -d "${'$'}D" ] || D=${'$'}(ls -d "${'$'}G"/strings/* 2>/dev/null | head -n 1)
+  printf 'vid=%s\n' "${'$'}(cat "${'$'}G/idVendor" 2>/dev/null || true)"
+  printf 'pid=%s\n' "${'$'}(cat "${'$'}G/idProduct" 2>/dev/null || true)"
+  [ -n "${'$'}D" ] || exit 0
+  printf 'man=%s\n' "${'$'}(cat "${'$'}D/manufacturer" 2>/dev/null || true)"
+  printf 'prod=%s\n' "${'$'}(cat "${'$'}D/product" 2>/dev/null || true)"
+  printf 'ser=%s\n' "${'$'}(cat "${'$'}D/serialnumber" 2>/dev/null || true)"
+""".trimIndent()
+
+internal fun parseAttackModeIdentitySnapshot(output: String): AttackModeIdentity? {
+  val fields = HashMap<String, String>()
+  for (line in output.lineSequence()) {
+    val split = line.indexOf('=')
+    if (split <= 0) continue
+    fields[line.substring(0, split).trim()] = line.substring(split + 1)
+  }
+  val vid = parseAttackModeHex(fields["vid"] ?: return null) ?: return null
+  val pid = parseAttackModeHex(fields["pid"] ?: return null) ?: return null
+  fun text(key: String, fallback: String): String =
+    fields[key]?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
+  return AttackModeIdentity(
+    vid = vid,
+    pid = pid,
+    manufacturer = text("man", "USB Input Device"),
+    product = text("prod", "USB Input Device"),
+    serial = text("ser", "111111111111"),
+  )
+}
+
+/**
+ * Write an ATTACKMODE identity to the prepared gadget.
+ *
+ * With [reconnect] the port is disconnected first and reconnected after the
+ * descriptors are written, so the host re-enumerates with the new identity.
+ * Without it the descriptors are only updated; the caller keeps the current
+ * connection state (used when disarming while the cable may still be attached).
+ */
+internal fun buildAttackModeIdentityUsbScript(
+  gadgetDir: String,
+  udcHint: String,
+  identity: AttackModeIdentity,
+  reconnect: Boolean = true,
+): String {
+  val vid = String.format(Locale.US, "0x%04x", identity.vid and 0xFFFF)
+  val pid = String.format(Locale.US, "0x%04x", identity.pid and 0xFFFF)
+  val writes = """
+    printf '%s\n' '$vid' > "${'$'}G/idVendor"
+    printf '%s\n' '$pid' > "${'$'}G/idProduct"
+    printf '%s\n' ${Configfs.shEscape(identity.manufacturer)} > "${'$'}D/manufacturer"
+    printf '%s\n' ${Configfs.shEscape(identity.product)} > "${'$'}D/product"
+    printf '%s\n' ${Configfs.shEscape(identity.serial)} > "${'$'}D/serialnumber"
+  """.trimIndent()
+  val toggle = if (!reconnect) {
+    ""
+  } else {
+    """
+    MODE=udc
+    SC="/sys/class/udc/${'$'}U/soft_connect"
+    if [ -n "${'$'}U" ] && [ -e "${'$'}SC" ] && printf disconnect > "${'$'}SC" 2>/dev/null; then
+      MODE=soft
+    fi
+    echo '' > "${'$'}G/UDC"
+    $writes
+    BIND='$udcHint'
+    [ -n "${'$'}BIND" ] || BIND="${'$'}U"
+    [ -n "${'$'}BIND" ] || exit 1
+    TRIES=0
+    while :; do
+      if [ -n "${'$'}(cat "${'$'}G/UDC" 2>/dev/null)" ]; then
+        echo '' > "${'$'}G/UDC"
+      fi
+      if printf '%s' "${'$'}BIND" > "${'$'}G/UDC" 2>/dev/null; then
+        break
+      fi
+      TRIES=$((TRIES + 1))
+      [ "${'$'}TRIES" -lt 5 ] || exit 1
+    done
+    [ "${'$'}(cat "${'$'}G/UDC" 2>/dev/null)" = "${'$'}BIND" ] || exit 1
+    if [ "${'$'}MODE" = "soft" ]; then
+      printf connect > "${'$'}SC" 2>/dev/null || true
+    fi
+    echo "reenumerated:identity:${'$'}BIND"
+    """.trimIndent()
+  }
+  val body = if (reconnect) "" else writes
+  return """
+    set -e
+    B=""
+    for base in /config/usb_gadget /sys/kernel/config/usb_gadget; do
+      if [ -d "${'$'}base" ]; then B="${'$'}base"; break; fi
+    done
+    [ -n "${'$'}B" ]
+    G="${'$'}B/$gadgetDir"
+    U=${'$'}(cat "${'$'}G/UDC" 2>/dev/null || true)
+    [ -n "${'$'}U" ] || U='$udcHint'
+    D="${'$'}G/strings/0x409"
+    if [ ! -d "${'$'}D" ]; then
+      D=${'$'}(ls -d "${'$'}G"/strings/* 2>/dev/null | head -n 1)
+    fi
+    [ -n "${'$'}D" ]
+    $toggle
+    $body
   """.trimIndent()
 }

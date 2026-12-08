@@ -2646,7 +2646,20 @@ class DuckyScriptExecutor(
         setExitCode(0)
       }
 
-      CommandType.SAVE_ATTACKMODE, CommandType.RESTORE_ATTACKMODE,
+      CommandType.SAVE_ATTACKMODE -> {
+        if (!manager.saveAttackMode()) {
+          log.log("attackmode", "SAVE_ATTACKMODE could not read the current USB state")
+        }
+        setExitCode(0)
+      }
+
+      CommandType.RESTORE_ATTACKMODE -> {
+        if (!manager.restoreAttackMode()) {
+          log.log("attackmode", "RESTORE_ATTACKMODE has no saved USB state to apply")
+        }
+        setExitCode(0)
+      }
+
       CommandType.STORAGE_WAIT -> {
         log.log("ducky", "${cmd.type.name} is a no-op on TapDucky")
         setExitCode(0)
@@ -2753,23 +2766,25 @@ class DuckyScriptExecutor(
 
       CommandType.ATTACKMODE -> {
         val spec = parseAttackModeSpec(cmd.args, cmd.lineNumber)
-        val hasIdentity = spec.vid != null || spec.pid != null || spec.vidRandom || spec.pidRandom ||
-          spec.vidVariable != null || spec.pidVariable != null ||
-          spec.manufacturer != null || spec.product != null || spec.serial != null ||
-          spec.manufacturerRandom || spec.productRandom || spec.serialRandom
-        val ok = when {
-          spec.wantOff -> manager.setAttackModeDetached(true)
-          spec.wantHid || hasIdentity -> manager.setAttackModeDetached(false)
-          else -> true
-        }
-        if (!ok) {
-          throw IllegalStateException("ATTACKMODE ${if (spec.wantOff) "OFF" else "HID"} failed")
-        }
-        if (hasIdentity) {
-          log.log("attackmode", "ATTACKMODE identity operands are validated but not applied yet")
-        }
-        if (spec.unsupportedComposite && !spec.wantHid) {
-          log.log("attackmode", "Composite ATTACKMODE mode is unavailable; keeping HID")
+        if (spec.wantOff) {
+          if (!manager.setAttackModeDetached(true)) {
+            throw IllegalStateException("ATTACKMODE OFF failed")
+          }
+        } else {
+          val baseline = manager.attackModeBaselineIdentity()
+            ?: throw IllegalStateException("ATTACKMODE: the prepared USB identity is unavailable")
+          val identity = resolveAttackModeIdentity(
+            spec = spec,
+            baseline = baseline,
+            lineNumber = cmd.lineNumber,
+            readVariable = { name -> readUserVariable(name) ?: internalVariables.read(name) },
+          )
+          if (!manager.applyAttackModeIdentity(identity)) {
+            throw IllegalStateException("ATTACKMODE HID failed")
+          }
+          if (spec.unsupportedComposite && !spec.wantHid) {
+            log.log("attackmode", "Composite ATTACKMODE mode is unavailable; keeping HID")
+          }
         }
         setExitCode(0)
       }

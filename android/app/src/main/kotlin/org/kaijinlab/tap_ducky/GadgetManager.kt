@@ -49,6 +49,10 @@ class GadgetManager(
   @Volatile private var scriptConfigurationRaw: Int = 0
   @Volatile private var scriptConfigurationBase: Int = 0
   @Volatile private var attackModeDetached = false
+  @Volatile private var attackModeBaseline: AttackModeIdentity? = null
+  @Volatile private var attackModeIdentity: AttackModeIdentity? = null
+  private var savedAttackModeIdentity: AttackModeIdentity? = null
+  private var savedAttackModeDetached = false
 
   private val execSinkRef = AtomicReference<EventChannel.EventSink?>(null)
   private val executionLock = Any()
@@ -558,6 +562,15 @@ class GadgetManager(
     }
     desiredProfile = profile
     prefs.armed = true
+    if (attackModeIdentity != null) {
+      // A previous payload may have ended while a spoofed identity was still
+      // applied. Put the session baseline back before the gadget is reused.
+      writeAttackModeBaseline(attackModeBaseline)
+      attackModeIdentity = null
+    }
+    attackModeBaseline = null
+    savedAttackModeIdentity = null
+    savedAttackModeDetached = false
     if (attackModeDetached) {
       // A previous payload may have ended while ATTACKMODE OFF left the port
       // disconnected. Reconnect before this session can use the gadget again.
@@ -816,6 +829,12 @@ class GadgetManager(
     statusRef.set(next)
     emit(next)
     releaseHeldInputBestEffort()
+    if (attackModeIdentity != null) {
+      // restoreStockUsb() does not rewrite device descriptors, so put the
+      // session baseline back before Android's stock gadget is restored.
+      writeAttackModeBaseline(attackModeBaseline, detachedGadgetDir, detachedUdc)
+      attackModeIdentity = null
+    }
     try {
       restoreStockUsb()
     } finally {
@@ -825,6 +844,9 @@ class GadgetManager(
       // Disarming must not leave the phone's USB port dead after ATTACKMODE OFF.
       attackModeDetached = !reattachAttackModeUsb(detachedGadgetDir, detachedUdc)
     }
+    attackModeBaseline = null
+    savedAttackModeIdentity = null
+    savedAttackModeDetached = false
   }
 
   private fun changeStockUsb(udc: String, operation: String): RootShell.ExecResult = root.exec(
@@ -1196,6 +1218,124 @@ class GadgetManager(
       log.logError("attackmode", "Could not reconnect the USB gadget: ${result.stderr.trim()}")
       false
     }
+  }
+
+  /**
+   * Capture the prepared gadget's identity as this session's ATTACKMODE
+   * baseline. Cached until the session is disarmed or re-armed.
+   */
+  @Synchronized
+  fun attackModeBaselineIdentity(): AttackModeIdentity? {
+    attackModeBaseline?.let { return it }
+    val gadgetDir = prefs.pendingGadgetDir ?: prefs.activeGadgetDir ?: run {
+      log.logError("attackmode", "No TapDucky gadget is prepared")
+      return null
+    }
+    if (!gadgetDir.matches(Regex("[A-Za-z0-9._-]+"))) return null
+    val result = root.exec(buildAttackModeIdentityReadScript(gadgetDir), timeoutSec = 8)
+    if (!result.ok) {
+      log.logError("attackmode", "Could not read the prepared USB identity: ${result.stderr.trim()}")
+      return null
+    }
+    val identity = parseAttackModeIdentitySnapshot(result.stdout)
+    if (identity == null) {
+      log.logError("attackmode", "The prepared USB identity could not be parsed")
+      return null
+    }
+    attackModeBaseline = identity
+    return identity
+  }
+
+  /**
+   * Write the baseline descriptors without changing the connection state.
+   * Used when the session ends while a spoofed identity is still active.
+   */
+  private fun writeAttackModeBaseline(
+    baseline: AttackModeIdentity?,
+    gadgetDir: String? = prefs.pendingGadgetDir ?: prefs.activeGadgetDir,
+    udc: String = prefs.sharedController ?: prefs.originalStockUdc ?: "",
+  ): Boolean {
+    if (baseline == null || gadgetDir == null) return false
+    if (!gadgetDir.matches(Regex("[A-Za-z0-9._-]+"))) return false
+    val result = root.exec(
+      buildAttackModeIdentityUsbScript(gadgetDir, udc, baseline, reconnect = false),
+      timeoutSec = 10,
+    )
+    if (!result.ok) {
+      log.logError("attackmode", "Could not restore the USB baseline identity: ${result.stderr.trim()}")
+      return false
+    }
+    log.log("attackmode", "Restored the USB baseline identity")
+    return true
+  }
+
+  /**
+   * Apply a resolved ATTACKMODE identity. Every command starts from the
+   * session baseline, so an ATTACKMODE without identity operands restores the
+   * baseline descriptors. Redundant commands do not re-enumerate the host.
+   */
+  @Synchronized
+  fun applyAttackModeIdentity(identity: AttackModeIdentity): Boolean {
+    if (!prefs.armed) {
+      log.logError("attackmode", "Session is not armed")
+      return false
+    }
+    val baseline = attackModeBaselineIdentity() ?: return false
+    val gadgetDir = prefs.pendingGadgetDir ?: prefs.activeGadgetDir ?: run {
+      log.logError("attackmode", "No TapDucky gadget is prepared")
+      return false
+    }
+    if (!gadgetDir.matches(Regex("[A-Za-z0-9._-]+"))) return false
+    val current = attackModeIdentity ?: baseline
+    if (!attackModeDetached && identity == current) {
+      log.log("attackmode", "USB identity is already active")
+      return true
+    }
+    val udc = prefs.sharedController ?: prefs.originalStockUdc ?: ""
+    val result = root.exec(
+      buildAttackModeIdentityUsbScript(gadgetDir, udc, identity),
+      timeoutSec = 10,
+    )
+    if (!result.ok) {
+      log.logError("attackmode", "Could not apply the USB identity: ${result.stderr.trim()}")
+      return false
+    }
+    attackModeDetached = false
+    attackModeIdentity = if (identity == baseline) null else identity
+    val mechanism = result.stdout.trim().lineSequence().lastOrNull().orEmpty()
+    log.log(
+      "attackmode",
+      String.format(
+        Locale.US,
+        "USB identity applied: VID %04x PID %04x (%s)",
+        identity.vid,
+        identity.pid,
+        mechanism,
+      ),
+    )
+    refreshAndEmitStatus()
+    return true
+  }
+
+  /** SAVE_ATTACKMODE: remember the current mode and identity for this session. */
+  @Synchronized
+  fun saveAttackMode(): Boolean {
+    val baseline = attackModeBaselineIdentity() ?: return false
+    savedAttackModeIdentity = attackModeIdentity ?: baseline
+    savedAttackModeDetached = attackModeDetached
+    log.log("attackmode", "Saved the current USB attack mode")
+    return true
+  }
+
+  /** RESTORE_ATTACKMODE: reapply the last SAVE_ATTACKMODE state. */
+  @Synchronized
+  fun restoreAttackMode(): Boolean {
+    if (savedAttackModeIdentity == null) {
+      log.logError("attackmode", "No USB attack mode has been saved")
+      return false
+    }
+    if (savedAttackModeDetached) return setAttackModeDetached(true)
+    return applyAttackModeIdentity(savedAttackModeIdentity!!)
   }
 
   /**
@@ -1604,7 +1744,7 @@ class GadgetManager(
       DuckyScriptHostOs.variable -> DuckyScriptHostOs.encode(
         status.inferredHostOs.takeIf { status.desiredArmed && status.deviceConnected },
       )
-      "\$_CURRENT_ATTACKMODE" -> status.scriptAttackMode
+      "\$_CURRENT_ATTACKMODE" -> if (attackModeDetached) 0 else status.scriptAttackMode
       "\$_CURRENT_VID" -> status.scriptVid
       "\$_CURRENT_PID" -> status.scriptPid
       "\$_CAPSLOCK_ON" -> if ((hostLockBits ?: 0) and 0x02 != 0) 1 else 0
