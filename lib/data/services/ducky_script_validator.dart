@@ -512,7 +512,7 @@ class DuckyScriptValidator {
   };
   static const _unsignedHak5Variables = {
     r'$_RANDOM_MIN', r'$_RANDOM_MAX', r'$_BUTTON_TIMEOUT', r'$_PAYLOAD_PARSE_SPEED',
-    _hostOsVariable, r'$_HOST_CONFIGURATION_REQUEST_COUNT',
+    _hostOsVariable, r'$_HOST_CONFIGURATION_REQUEST_COUNT', r'$_JITTER_MAX',
   };
   static const writableHak5Variables = {
     ..._unsignedHak5Variables,
@@ -521,6 +521,7 @@ class DuckyScriptValidator {
     r'$_INJECTING_LEDS_ENABLED',
     r'$_SYSTEM_LEDS_ENABLED',
     r'$_BUTTON_PUSH_RECEIVED',
+    r'$_JITTER_ENABLED',
   };
   static const _variableName = r'\$(?:[A-Za-z0-9_]+|\?)';
   static final _variablePattern = RegExp(_variableName);
@@ -550,7 +551,7 @@ class DuckyScriptValidator {
     r'$_STORAGE_LEDS_ENABLED',
     r'$_LED_CONTINUOUS_SHOW_STORAGE_ACTIVITY',
     r'$_EXFIL_LEDS_ENABLED', r'$_LED_SHOW_CAPS', r'$_LED_SHOW_NUM',
-    r'$_LED_SHOW_SCROLL', r'$_JITTER_ENABLED', r'$_JITTER_MAX',
+    r'$_LED_SHOW_SCROLL',
     r'$_STORAGE_ACTIVITY_TIMEOUT',
     r'$_EXFIL_MODE_ENABLED',
     r'$_LED_SHOW_STORAGE_ACTIVITY', r'$_STORAGE_ACTIVE',

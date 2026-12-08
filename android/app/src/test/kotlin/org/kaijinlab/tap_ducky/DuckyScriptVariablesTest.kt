@@ -23,8 +23,8 @@ class DuckyScriptVariablesTest {
     val unavailable = DuckyScriptVariables.unavailable
     val writable = DuckyScriptVariables.reserved - readOnly - unavailable
     assertEquals(25, readOnly.size)
-    assertEquals(11, writable.size)
-    assertEquals(12, unavailable.size)
+    assertEquals(13, writable.size)
+    assertEquals(10, unavailable.size)
     assertEquals(48, DuckyScriptVariables.reserved.size)
 
     for (name in readOnly) {
@@ -307,8 +307,26 @@ class DuckyScriptVariablesTest {
   }
 
   @Test
+  fun jitterPicksARandomDelayUpToTheConfiguredMaximum() {
+    val variables = DuckyScriptVariables({ null }, { null }, seed = 5)
+    assertEquals(0, variables.interKeyDelayMs(0))
+    assertFalse(variables.jitterActive())
+    assertTrue(variables.write("\$_JITTER_ENABLED", 1))
+    assertTrue(variables.jitterActive())
+    assertTrue(variables.write("\$_JITTER_MAX", 20))
+    repeat(32) {
+      val delay = variables.interKeyDelayMs(0)
+      assertTrue("delay=$delay", delay in 0..20)
+    }
+    assertEquals(30, variables.interKeyDelayMs(30))
+    assertTrue(variables.write("\$_JITTER_ENABLED", 0))
+    assertFalse(variables.jitterActive())
+    assertEquals(0, variables.interKeyDelayMs(0))
+  }
+
+  @Test
   fun rejectsUnsupportedWritesBeforeRunningAnyCommands() {
-    for (assignment in listOf("\$_JITTER_MAX = 20", "VAR \$_STORAGE_LEDS_ENABLED = TRUE")) {
+    for (assignment in listOf("VAR \$_STORAGE_LEDS_ENABLED = TRUE")) {
       val error = assertThrows(DuckyExpressionSyntaxException::class.java) {
         DuckyScriptParser().parse("STRING sample\n$assignment")
       }
@@ -452,7 +470,7 @@ class DuckyScriptVariablesTest {
         "No single-stroke characters for \$_RANDOM_UPPER_LETTER_KEYCODE in the selected layout",
       "\$_CURRENT_VID" to "\$_CURRENT_VID is unavailable for the current USB gadget",
       "\$_NUMLOCK_ON" to "\$_NUMLOCK_ON is unavailable for the current USB gadget",
-      "\$_JITTER_ENABLED" to "\$_JITTER_ENABLED is a Hak5 variable unavailable in TapDucky",
+      "\$_STORAGE_ACTIVE" to "\$_STORAGE_ACTIVE is a Hak5 variable unavailable in TapDucky",
     )
     for ((variable, expectedMessage) in invalidReads) {
       val error = assertThrows(DuckyVariableException::class.java) {

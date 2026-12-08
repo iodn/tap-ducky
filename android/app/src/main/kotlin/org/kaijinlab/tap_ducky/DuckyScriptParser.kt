@@ -1568,20 +1568,25 @@ class DuckyScriptExecutor(
   private val timing = TimingController(delayMultiplier) { log.log("ducky", it) }
 
   fun execute(script: String) {
-    var restarts = 0
-    while (true) {
-      try {
-        executeOnce(script)
-        return
-      } catch (_: RestartSignal) {
-        restarts++
-        if (restarts > MAX_PAYLOAD_RESTARTS) {
-          log.logError("ducky", "RESTART_PAYLOAD limit reached ($MAX_PAYLOAD_RESTARTS)")
-          throw IllegalStateException("RESTART_PAYLOAD limit reached")
+    manager.setScriptJitter(internalVariables::jitterActive, internalVariables::interKeyDelayMs)
+    try {
+      var restarts = 0
+      while (true) {
+        try {
+          executeOnce(script)
+          return
+        } catch (_: RestartSignal) {
+          restarts++
+          if (restarts > MAX_PAYLOAD_RESTARTS) {
+            log.logError("ducky", "RESTART_PAYLOAD limit reached ($MAX_PAYLOAD_RESTARTS)")
+            throw IllegalStateException("RESTART_PAYLOAD limit reached")
+          }
+          log.log("ducky", "RESTART_PAYLOAD (restart $restarts)")
+          resetForRestart()
         }
-        log.log("ducky", "RESTART_PAYLOAD (restart $restarts)")
-        resetForRestart()
       }
+    } finally {
+      manager.setScriptJitter(null, null)
     }
   }
 

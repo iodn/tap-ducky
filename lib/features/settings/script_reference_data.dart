@@ -472,6 +472,14 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
           'for the best editor compatibility. Validation and timing estimates '
           'are advisory and cannot confirm host support or runtime readiness.',
     ),
+    (
+      syntax: r'$_JITTER_ENABLED, $_JITTER_MAX',
+      description:
+          'Writable keystroke jitter. JITTER_ENABLED defaults to FALSE. When '
+          'TRUE every keystroke is followed by a random delay from 0 to '
+          'JITTER_MAX milliseconds (default 20); an explicit per-character '
+          'delay is kept as the minimum.',
+    ),
   ],
   'Unavailable Reserved Variables': [
     (
@@ -484,9 +492,7 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
     ),
     (
       syntax:
-          r'$_JITTER_ENABLED, $_JITTER_MAX, $_STORAGE_ACTIVITY_TIMEOUT, '
-          r'$_EXFIL_MODE_ENABLED, '
-          r'$_STORAGE_ACTIVE',
+          r'$_STORAGE_ACTIVITY_TIMEOUT, $_EXFIL_MODE_ENABLED, $_STORAGE_ACTIVE',
       description:
           'Unavailable hardware timing, storage, and USB counters or flags. '
           'Neither reads nor writes are supported.',

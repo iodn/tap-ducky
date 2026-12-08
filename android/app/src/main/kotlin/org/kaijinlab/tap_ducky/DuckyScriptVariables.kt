@@ -56,6 +56,8 @@ internal class DuckyScriptVariables(
   private var lastButtonPressMs: Long? = null
   private var parseSpeedMs = 0
   private var osOverride: Int? = null
+  private var jitterEnabled = false
+  private var jitterMaxMs = 20
 
   @Synchronized fun recordButtonPress(elapsedMs: Long) {
     lastButtonPressMs = elapsedMs
@@ -110,6 +112,21 @@ internal class DuckyScriptVariables(
     injectingLedsEnabled = true
     systemLedsEnabled = true
     osOverride = null
+    jitterEnabled = false
+    jitterMaxMs = 20
+  }
+
+  /** Whether payload jitter currently perturbs keystroke pacing. */
+  @Synchronized fun jitterActive(): Boolean = jitterEnabled
+
+  /**
+   * Inter-keystroke delay. Jitter picks a random value from 0 to
+   * $_JITTER_MAX and never shortens an explicit per-character delay.
+   */
+  @Synchronized fun interKeyDelayMs(baseMs: Int): Int {
+    val base = baseMs.coerceAtLeast(0)
+    if (!jitterEnabled) return base
+    return maxOf(base, random.nextInt(0, jitterMaxMs + 1))
   }
 
   @Synchronized fun read(name: String): Int? = when (name) {
@@ -122,6 +139,8 @@ internal class DuckyScriptVariables(
     "\$_PAYLOAD_PARSE_SPEED" -> parseSpeedMs
     DuckyScriptHostOs.variable -> osOverride ?: readUsb(name)
       ?: throw DuckyVariableException("$name is unavailable for the current USB gadget")
+    "\$_JITTER_ENABLED" -> if (jitterEnabled) 1 else 0
+    "\$_JITTER_MAX" -> jitterMaxMs
     "\$_RANDOM_MIN" -> randomMin
     "\$_RANDOM_MAX" -> randomMax
     "\$_RANDOM_SEED" -> seed
@@ -171,6 +190,13 @@ internal class DuckyScriptVariables(
           throw DuckyVariableException("$name requires a value from 0 to 65535, got $value")
         }
         setConfigCount(value)
+      }
+      "\$_JITTER_ENABLED" -> jitterEnabled = value != 0
+      "\$_JITTER_MAX" -> {
+        if (value !in 0..65535) {
+          throw DuckyVariableException("$name requires a value from 0 to 65535, got $value")
+        }
+        jitterMaxMs = value
       }
       "\$_BUTTON_TIMEOUT", "\$_RANDOM_MIN", "\$_RANDOM_MAX", "\$_PAYLOAD_PARSE_SPEED" -> {
         if (value !in 0..65535) {
@@ -231,7 +257,6 @@ internal class DuckyScriptVariables(
       "\$_STORAGE_LEDS_ENABLED",
       "\$_LED_CONTINUOUS_SHOW_STORAGE_ACTIVITY",
       "\$_EXFIL_LEDS_ENABLED", "\$_LED_SHOW_CAPS", "\$_LED_SHOW_NUM", "\$_LED_SHOW_SCROLL",
-      "\$_JITTER_ENABLED", "\$_JITTER_MAX",
       "\$_STORAGE_ACTIVITY_TIMEOUT",
       "\$_EXFIL_MODE_ENABLED", "\$_LED_SHOW_STORAGE_ACTIVITY", "\$_STORAGE_ACTIVE",
     )
@@ -239,6 +264,7 @@ internal class DuckyScriptVariables(
       BUTTON_ENABLED, BUTTON_USER_DEFINED, BUTTON_PUSH_RECEIVED, "\$_BUTTON_TIMEOUT",
       "\$_RANDOM_MIN", "\$_RANDOM_MAX", INJECTING_LEDS_ENABLED, SYSTEM_LEDS_ENABLED,
       "\$_PAYLOAD_PARSE_SPEED", DuckyScriptHostOs.variable, "\$_HOST_CONFIGURATION_REQUEST_COUNT",
+      "\$_JITTER_ENABLED", "\$_JITTER_MAX",
     )
   }
 }

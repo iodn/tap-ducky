@@ -53,6 +53,8 @@ class GadgetManager(
   @Volatile private var attackModeIdentity: AttackModeIdentity? = null
   private var savedAttackModeIdentity: AttackModeIdentity? = null
   private var savedAttackModeDetached = false
+  @Volatile private var scriptJitterActive: (() -> Boolean)? = null
+  @Volatile private var scriptJitterDelay: ((Int) -> Int)? = null
 
   private val execSinkRef = AtomicReference<EventChannel.EventSink?>(null)
   private val executionLock = Any()
@@ -1036,7 +1038,7 @@ class GadgetManager(
   ) {
     requireReportsAllowed()
     val path = prefs.activeKeyboardDev ?: throw IllegalStateException("Keyboard HID device not available")
-    if (delayMs > 0) {
+    if (delayMs > 0 || jitterEnabledNow()) {
       typeTextWithDelay(path, text, delayMs, extraModifiers, extraKeys, shouldCancel)
     } else {
       typeText(path, text, extraModifiers, extraKeys, shouldCancel)
@@ -1055,6 +1057,7 @@ class GadgetManager(
     val timing = keyboardTiming
     for (ch in text) {
       if (shouldCancel?.invoke() == true) return
+      val waitMs = jitteredDelayMs(delayMs)
       val stroke = keyboardMapper.getStrokeForChar(ch)
       if (stroke != null) {
         val reports = ArrayList<ByteArray>(5)
@@ -1065,12 +1068,12 @@ class GadgetManager(
           reports = reports,
           delaysUs = timing.delaysFor(reports.size)
         )
-        if (delayMs > 0 && !sleepCancellable(delayMs.toLong(), shouldCancel)) return
+        if (waitMs > 0 && !sleepCancellable(waitMs.toLong(), shouldCancel)) return
       } else {
         handleUnsupportedChar(
           path,
           ch,
-          delayMs,
+          waitMs,
           withPerCharDelay = true,
           extraModifiers = extraModifiers,
           extraKeys = extraKeys,
@@ -1511,6 +1514,7 @@ class GadgetManager(
       }
       throw e
     } finally {
+      setScriptJitter(null, null)
       if (reserved) synchronized(executionLock) {
         activeKeyboardMarker?.delete()
         activeKeyboardMarker = null
@@ -1778,6 +1782,20 @@ class GadgetManager(
     scriptConfigurationBase = scriptConfigurationRaw - value.coerceIn(0, 65535)
   }
 
+  /** Install or remove the payload's jitter source for keystroke pacing. */
+  internal fun setScriptJitter(active: (() -> Boolean)?, delay: ((Int) -> Int)?) {
+    scriptJitterActive = active
+    scriptJitterDelay = delay
+  }
+
+  private fun jitterEnabledNow(): Boolean = scriptJitterActive?.invoke() == true
+
+  private fun jitteredDelayMs(baseMs: Int): Int {
+    val base = baseMs.coerceAtLeast(0)
+    if (!jitterEnabledNow()) return base
+    return (scriptJitterDelay?.invoke(base) ?: base).coerceAtLeast(0)
+  }
+
   internal fun scriptKeyStroke(character: Char): KeyStroke? = keyboardMapper.getStrokeForChar(character)
 
   internal fun isScriptHostOsPending(): Boolean {
@@ -1885,6 +1903,8 @@ class GadgetManager(
       reports = listOf(baseline, down, baseline),
       delaysUs = keyboardTiming.delaysFor(3, requestedHoldUs)
     )
+    val waitMs = jitteredDelayMs(0)
+    if (waitMs > 0) sleepCancellable(waitMs.toLong(), null)
   }
 
   private fun typeText(
