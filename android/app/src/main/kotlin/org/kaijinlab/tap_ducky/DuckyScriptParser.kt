@@ -817,7 +817,11 @@ class DuckyScriptParser {
           commands.add(DuckyCommand(CommandType.VAR, listOf(varName, expr ?: "0"), lineNumber))
         }
 
-        "ATTACKMODE" -> commands.add(DuckyCommand(CommandType.ATTACKMODE, parts.drop(1), lineNumber))
+        "ATTACKMODE" -> {
+          val args = parts.drop(1)
+          parseAttackModeSpec(args, lineNumber)
+          commands.add(DuckyCommand(CommandType.ATTACKMODE, args, lineNumber))
+        }
 
         "REPEAT" -> {
           val count = parts.getOrNull(1)?.toIntOrNull()
