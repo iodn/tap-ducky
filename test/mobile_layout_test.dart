@@ -353,8 +353,8 @@ void main() {
     await tester.tap(find.text('Internal variables').hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('Hak5 variables'), findsOneWidget);
-    expect(find.text('Writable (8)'), findsOneWidget);
-    expect(find.text('Unavailable (14)'), findsOneWidget);
+    expect(find.text('Writable (9)'), findsOneWidget);
+    expect(find.text('Unavailable (13)'), findsOneWidget);
     await tester.tap(find.text('Read-only (26)'));
     await tester.pumpAndSettle();
     expect(find.text(r'$_OS'), findsOneWidget);

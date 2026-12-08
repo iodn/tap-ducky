@@ -17,8 +17,8 @@ class DuckyScriptVariablesTest {
     val unavailable = DuckyScriptVariables.unavailable
     val writable = DuckyScriptVariables.reserved - readOnly - unavailable
     assertEquals(26, readOnly.size)
-    assertEquals(8, writable.size)
-    assertEquals(14, unavailable.size)
+    assertEquals(9, writable.size)
+    assertEquals(13, unavailable.size)
     assertEquals(48, DuckyScriptVariables.reserved.size)
 
     for (name in readOnly) {
@@ -85,6 +85,18 @@ class DuckyScriptVariablesTest {
     assertEquals(20L, estimator.estimate("STRING \$?"))
     assertEquals(60L, estimator.estimate("STRING (\$_BUTTON_TIMEOUT)"))
     assertEquals(80L, estimator.estimate("STRING \$UNKNOWN"))
+  }
+
+  @Test
+  fun parseSpeedAddsPerInstructionTime() {
+    fun estimator() = DuckyScriptEstimator(
+      DuckyScriptVariables({ null }, { null }),
+      { text, delay -> text.length.toLong() * (10 + delay) },
+      { 0 },
+    )
+    assertEquals(25L, estimator().estimate("\$_PAYLOAD_PARSE_SPEED = 5\nDELAY 20"))
+    assertEquals(40L, estimator().estimate("\$_PAYLOAD_PARSE_SPEED = 30\nDELAY 20"))
+    assertEquals(20L, estimator().estimate("\$_PAYLOAD_PARSE_SPEED = 0\nDELAY 20"))
   }
 
   @Test

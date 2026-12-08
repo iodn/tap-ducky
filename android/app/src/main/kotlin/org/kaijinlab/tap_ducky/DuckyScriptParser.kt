@@ -1726,6 +1726,10 @@ class DuckyScriptExecutor(
     while (i < endExclusive) {
       throwIfCancelled()
       runPendingButtonCallback()
+      val parseSpeed = internalVariables.read("\$_PAYLOAD_PARSE_SPEED") ?: 0
+      if (parseSpeed > 0) {
+        sleepMsCancellable(parseSpeed.coerceAtMost(20).toLong(), "Parse speed")
+      }
 
       val cmd = commands[i]
       when (cmd.type) {
@@ -2565,7 +2569,9 @@ class DuckyScriptExecutor(
         // SYSRQ releases every hold, including the virtual PrintScreen.
         heldKeyCodes.clear()
         heldModifierMask = 0
+        heldMouseButtonsMask = 0
         manager.writeKeyboardReport(injectedModifierMask, emptyList())
+        manager.sendMouseReport(0, 0, 0, 0)
         setExitCode(0)
       }
 
@@ -2590,10 +2596,10 @@ class DuckyScriptExecutor(
       }
 
       CommandType.EXFIL -> {
-        // Android has no /ext loot file; evaluate and surface the value in
-        // the run log so the payload still behaves as written.
+        // No /ext loot file on Android; append to the app-private loot.bin
+        // and surface the value in the run log.
         val value = clampU16(evaluate(cmd.args.first()))
-        log.log("ducky", "EXFIL $value")
+        manager.appendExfil(value)
         setExitCode(0)
       }
 
@@ -3064,14 +3070,25 @@ class DuckyScriptExecutor(
   private fun applyHoldRelease(keySpec: String, isHold: Boolean) {
     val tokens = keySpec.split(Regex("[\\s+]+")).filter { it.isNotBlank() }
     if (tokens.isEmpty()) return
+    var keyboardTouched = false
     for (token in tokens) {
       val upper = token.uppercase(Locale.US)
+      val mouseButton = mouseButtonAlias(upper)
+      if (mouseButton != 0) {
+        val before = heldMouseButtonsMask
+        heldMouseButtonsMask =
+          if (isHold) heldMouseButtonsMask or mouseButton else heldMouseButtonsMask and mouseButton.inv()
+        if (heldMouseButtonsMask != before) sendMouseReport(heldMouseButtonsMask, 0, 0, 0)
+        continue
+      }
       val mod = HidSpec.modifierFor(upper)
       if (mod != null) {
         heldModifierMask = if (isHold) heldModifierMask or mod else heldModifierMask and mod.inv()
+        keyboardTouched = true
         continue
       }
       val code = HidSpec.keyCodeFor(upper) ?: continue
+      keyboardTouched = true
       if (isHold) {
         if (heldKeyCodes.contains(code)) continue
         if (heldKeyCodes.size < KEYBOARD_KEY_SLOTS) {
@@ -3089,8 +3106,19 @@ class DuckyScriptExecutor(
         heldKeyCodes.remove(code)
       }
     }
-    val mask = injectedModifierMask or heldModifierMask
-    manager.writeKeyboardReport(mask, heldKeyCodes.toList())
+    if (keyboardTouched) {
+      val mask = injectedModifierMask or heldModifierMask
+      manager.writeKeyboardReport(mask, heldKeyCodes.toList())
+    }
+  }
+
+  private fun mouseButtonAlias(name: String): Int {
+    return when (name) {
+      "LEFTCLICK", "LEFT_CLICK" -> 0x01
+      "RIGHTCLICK", "RIGHT_CLICK" -> 0x02
+      "MIDDLECLICK", "MIDDLE_CLICK", "WHEELCLICK", "WHEEL_CLICK" -> 0x04
+      else -> 0
+    }
   }
 
   private fun mouseButtonMask(button: String): Int {
@@ -3282,6 +3310,8 @@ internal class DuckyScriptEstimator(
     var i = start
     while (i < endExclusive) {
       chargeWork()
+      val parseSpeed = internalVariables.read("\$_PAYLOAD_PARSE_SPEED") ?: 0
+      if (parseSpeed > 0) elapsedMs += parseSpeed.coerceAtMost(20)
       val cmd = commands[i]
       currentLine = cmd.lineNumber
       when (cmd.type) {

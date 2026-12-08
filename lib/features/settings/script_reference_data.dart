@@ -181,6 +181,13 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
           'KEYBOARD_READY (KBD_READY), MOUSE_READY, or SESSION_ARMED (ACTIVE). '
           'The integer timeout defaults to 15000 ms. A timeout raises a runtime error.',
     ),
+    (
+      syntax: r'$_PAYLOAD_PARSE_SPEED',
+      description:
+          'Read/write per-instruction pause in milliseconds (0 to 65535). '
+          'Values above 20 are capped at 20 ms. The setting survives '
+          'RESTART_PAYLOAD and applies before each executed instruction.',
+    ),
   ],
   'Control Flow and Functions': [
     (
@@ -429,6 +436,13 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
           'this build. Do not rely on it to configure the USB session.',
     ),
     (
+      syntax: 'EXFIL expression / EXFIL_DELAY ms',
+      description:
+          'Evaluate a 16-bit value and append it as two little-endian bytes '
+          'to the app-private loot.bin file. EXFIL_DELAY is accepted as a '
+          'compatibility no-op.',
+    ),
+    (
       syntax: 'Command spelling and validation',
       description:
           'Command keywords are case-insensitive. The runtime strips '
@@ -450,7 +464,7 @@ const scriptReference = <String, List<ScriptReferenceEntry>>{
       syntax:
           r'$_JITTER_ENABLED, $_JITTER_MAX, $_STORAGE_ACTIVITY_TIMEOUT, '
           r'$_EXFIL_MODE_ENABLED, $_HOST_CONFIGURATION_REQUEST_COUNT, '
-          r'$_PAYLOAD_PARSE_SPEED, $_STORAGE_ACTIVE',
+          r'$_STORAGE_ACTIVE',
       description:
           'Unavailable hardware timing, storage, and USB counters or flags. '
           'Neither reads nor writes are supported.',

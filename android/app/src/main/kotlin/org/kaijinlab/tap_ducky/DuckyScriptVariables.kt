@@ -53,6 +53,7 @@ internal class DuckyScriptVariables(
   private var buttonCallbackRunning = false
   private var buttonTimeoutMs = 1000
   private var lastButtonPressMs: Long? = null
+  private var parseSpeedMs = 0
 
   @Synchronized fun recordButtonPress(elapsedMs: Long) {
     lastButtonPressMs = elapsedMs
@@ -115,6 +116,7 @@ internal class DuckyScriptVariables(
     SYSTEM_LEDS_ENABLED -> if (systemLedsEnabled) 1 else 0
     BUTTON_PUSH_RECEIVED -> if (buttonPressed) 1 else 0
     "\$_BUTTON_TIMEOUT" -> buttonTimeoutMs
+    "\$_PAYLOAD_PARSE_SPEED" -> parseSpeedMs
     "\$_RANDOM_MIN" -> randomMin
     "\$_RANDOM_MAX" -> randomMax
     "\$_RANDOM_SEED" -> seed
@@ -153,12 +155,13 @@ internal class DuckyScriptVariables(
         if (!buttonCallbackEnabled) buttonCallbackPending = false
       }
       BUTTON_PUSH_RECEIVED -> buttonPressed = value != 0
-      "\$_BUTTON_TIMEOUT", "\$_RANDOM_MIN", "\$_RANDOM_MAX" -> {
+      "\$_BUTTON_TIMEOUT", "\$_RANDOM_MIN", "\$_RANDOM_MAX", "\$_PAYLOAD_PARSE_SPEED" -> {
         if (value !in 0..65535) {
           throw DuckyVariableException("$name requires a value from 0 to 65535, got $value")
         }
         when (name) {
           "\$_BUTTON_TIMEOUT" -> buttonTimeoutMs = value
+          "\$_PAYLOAD_PARSE_SPEED" -> parseSpeedMs = value
           "\$_RANDOM_MIN" -> randomMin = value
           else -> randomMax = value
         }
@@ -211,11 +214,12 @@ internal class DuckyScriptVariables(
       "\$_JITTER_ENABLED", "\$_JITTER_MAX",
       "\$_STORAGE_ACTIVITY_TIMEOUT",
       "\$_EXFIL_MODE_ENABLED", "\$_HOST_CONFIGURATION_REQUEST_COUNT",
-      "\$_LED_SHOW_STORAGE_ACTIVITY", "\$_PAYLOAD_PARSE_SPEED", "\$_STORAGE_ACTIVE",
+      "\$_LED_SHOW_STORAGE_ACTIVITY", "\$_STORAGE_ACTIVE",
     )
     val reserved = readOnly + unavailable + setOf(
       BUTTON_ENABLED, BUTTON_USER_DEFINED, BUTTON_PUSH_RECEIVED, "\$_BUTTON_TIMEOUT",
       "\$_RANDOM_MIN", "\$_RANDOM_MAX", INJECTING_LEDS_ENABLED, SYSTEM_LEDS_ENABLED,
+      "\$_PAYLOAD_PARSE_SPEED",
     )
   }
 }

@@ -1133,7 +1133,24 @@ class GadgetManager(
     hostLockReplySeen = false
   }
 
-  fun restoreHostLockState() {
+  /**
+   * DuckyScript EXFIL appends the 16-bit value as two little-endian bytes.
+   * The file lives in app-private storage (no USB mass-storage transport).
+   */
+  fun appendExfil(value: Int) {
+    val file = File(context.filesDir, "loot.bin")
+    try {
+      file.appendBytes(
+        byteArrayOf(
+          (value and 0xFF).toByte(),
+          ((value ushr 8) and 0xFF).toByte(),
+        ),
+      )
+      log.log("exfil", "Appended $value to ${file.absolutePath}")
+    } catch (e: Exception) {
+      log.logError("exfil", "Could not append to loot.bin: ${e.message}")
+    }
+  }  fun restoreHostLockState() {
     val saved = savedHostLockBits ?: return
     val current = scriptLockBits(force = true) ?: return
     val path = prefs.activeKeyboardDev ?: return

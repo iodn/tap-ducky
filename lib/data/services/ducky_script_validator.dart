@@ -511,7 +511,7 @@ class DuckyScriptValidator {
     r'$_RANDOM_ASCII_CHAR',
   };
   static const _unsignedHak5Variables = {
-    r'$_RANDOM_MIN', r'$_RANDOM_MAX', r'$_BUTTON_TIMEOUT',
+    r'$_RANDOM_MIN', r'$_RANDOM_MAX', r'$_BUTTON_TIMEOUT', r'$_PAYLOAD_PARSE_SPEED',
   };
   static const writableHak5Variables = {
     ..._unsignedHak5Variables,
@@ -552,7 +552,7 @@ class DuckyScriptValidator {
     r'$_LED_SHOW_SCROLL', r'$_JITTER_ENABLED', r'$_JITTER_MAX',
     r'$_STORAGE_ACTIVITY_TIMEOUT',
     r'$_EXFIL_MODE_ENABLED', r'$_HOST_CONFIGURATION_REQUEST_COUNT',
-    r'$_LED_SHOW_STORAGE_ACTIVITY', r'$_PAYLOAD_PARSE_SPEED', r'$_STORAGE_ACTIVE',
+    r'$_LED_SHOW_STORAGE_ACTIVITY', r'$_STORAGE_ACTIVE',
   };
 
   ValidationResult validate(
