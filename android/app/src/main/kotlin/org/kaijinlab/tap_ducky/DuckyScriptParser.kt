@@ -255,6 +255,21 @@ internal fun embeddedStringType(keyword: String): CommandType? {
 }
 
 /**
+ * DuckyScript 3.0 substitutes `$NAME` inside STRING text at runtime. Unknown
+ * names stay literal; `$?` is deliberately not substituted here so DuckyScript
+ * 1.0 shell snippets such as `STRING echo $?` keep typing literally.
+ * Inserted digits are not rescanned.
+ */
+private val TEXT_VARIABLE_PATTERN = Regex("\\$[A-Za-z0-9_]+")
+
+internal fun substituteTextVariables(text: String, resolve: (String) -> Int?): String {
+  if (!text.contains('$')) return text
+  return TEXT_VARIABLE_PATTERN.replace(text) { match ->
+    resolve(match.value)?.toString() ?: match.value
+  }
+}
+
+/**
  * Map a DuckyScript DUCKY_LANG code onto one of TapDucky's built-in layouts.
  * Unknown codes fall back to US, matching DuckyScript's en-US reset behavior.
  */
@@ -2231,14 +2246,14 @@ class DuckyScriptExecutor(
   private fun executeCommand(cmd: DuckyCommand): String? {
     when (cmd.type) {
       CommandType.STRING -> {
-        val text = cmd.args.getOrNull(0) ?: ""
+        val text = expandTextVariables(cmd.args.getOrNull(0) ?: "")
         val delay = consumeStringDelay()
         if (text.isNotEmpty()) manager.typeString(text, delay, activeModifierMask(), extraKeys = heldKeyCodes.toList(), shouldCancel = shouldCancel)
         setExitCode(0)
       }
 
       CommandType.STRINGLN -> {
-        val text = cmd.args.getOrNull(0) ?: ""
+        val text = expandTextVariables(cmd.args.getOrNull(0) ?: "")
         val delay = consumeStringDelay()
         manager.typeString(text, delay, activeModifierMask(), extraKeys = heldKeyCodes.toList(), shouldCancel = shouldCancel)
         throwIfCancelled()
@@ -2249,7 +2264,7 @@ class DuckyScriptExecutor(
       CommandType.STRING_DELAY -> {
         val delayMs = cmd.args.getOrNull(0)?.toIntOrNull() ?: 0
         val adjustedDelayMs = timing.scaleMs(delayMs)
-        val text = cmd.args.getOrNull(1)
+        val text = cmd.args.getOrNull(1)?.let(::expandTextVariables)
         if (text == null) {
           pendingStringDelay = adjustedDelayMs
         } else {
@@ -2512,7 +2527,7 @@ class DuckyScriptExecutor(
 
       CommandType.ALTSTRING -> {
         ensureNumLock()
-        altString(cmd.args.firstOrNull().orEmpty())
+        altString(expandTextVariables(cmd.args.firstOrNull().orEmpty()))
         setExitCode(0)
       }
 
@@ -2854,6 +2869,9 @@ class DuckyScriptExecutor(
     }
     return globalVariables[name]
   }
+
+  private fun expandTextVariables(text: String): String =
+    substituteTextVariables(text) { name -> readUserVariable(name) ?: internalVariables.read(name) }
 
   private fun parseModifierMask(tokens: List<String>): Int {
     var mask = 0
@@ -3394,13 +3412,13 @@ internal class DuckyScriptEstimator(
   private fun executeCommand(cmd: DuckyCommand) {
     when (cmd.type) {
       CommandType.STRING -> {
-        val text = cmd.args.getOrNull(0) ?: ""
+        val text = expandTextVariables(cmd.args.getOrNull(0) ?: "")
         elapsedMs += estimateTextDuration(text, consumeStringDelay())
         setExitCode(0)
       }
 
       CommandType.STRINGLN -> {
-        val text = cmd.args.getOrNull(0) ?: ""
+        val text = expandTextVariables(cmd.args.getOrNull(0) ?: "")
         elapsedMs += estimateTextDuration(text, consumeStringDelay())
         elapsedMs += estimateKeyTapDuration()
         setExitCode(0)
@@ -3409,7 +3427,7 @@ internal class DuckyScriptEstimator(
       CommandType.STRING_DELAY -> {
         val delayMs = cmd.args.getOrNull(0)?.toIntOrNull() ?: 0
         val adjustedDelayMs = timing.scaleMs(delayMs)
-        val text = cmd.args.getOrNull(1)
+        val text = cmd.args.getOrNull(1)?.let(::expandTextVariables)
         if (text == null) {
           pendingStringDelay = adjustedDelayMs
         } else {
@@ -3735,6 +3753,9 @@ internal class DuckyScriptEstimator(
     }
     return globalVariables[name]
   }
+
+  private fun expandTextVariables(text: String): String =
+    substituteTextVariables(text) { name -> readUserVariable(name) ?: internalVariables.read(name) }
 
   private fun clampU16(v: Int): Int = v.coerceIn(0, 65535)
 

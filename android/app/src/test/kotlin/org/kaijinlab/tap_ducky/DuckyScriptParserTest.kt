@@ -563,4 +563,11 @@ class DuckyScriptParserTest {
     )
     assertEquals(listOf("NUMCHANGE"), commands[1].args)
   }
+
+  @Test
+  fun textVariableSubstitutionLeavesUnknownAndReturnCodesLiteral() {
+    assertEquals("x12", substituteTextVariables("x\$A") { if (it == "\$A") 12 else null })
+    assertEquals("\$UNKNOWN", substituteTextVariables("\$UNKNOWN") { null })
+    assertEquals("echo \$?", substituteTextVariables("echo \$?") { null })
+  }
 }

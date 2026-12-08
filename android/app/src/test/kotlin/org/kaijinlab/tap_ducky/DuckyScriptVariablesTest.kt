@@ -64,6 +64,19 @@ class DuckyScriptVariablesTest {
   }
 
   @Test
+  fun stringTextSubstitutesRuntimeVariables() {
+    val estimator = DuckyScriptEstimator(
+      DuckyScriptVariables({ null }, { null }),
+      { text, delay -> text.length.toLong() * (10 + delay) },
+      { 0 },
+    )
+    assertEquals(40L, estimator.estimate("VAR \$A = 12\nSTRING x \$A"))
+    assertEquals(20L, estimator.estimate("STRING \$?"))
+    assertEquals(60L, estimator.estimate("STRING (\$_BUTTON_TIMEOUT)"))
+    assertEquals(80L, estimator.estimate("STRING \$UNKNOWN"))
+  }
+
+  @Test
   fun stringDelayFamilyControlsPerCharacterTiming() {
     val textDuration = { text: String, delay: Int -> text.length.toLong() * (10 + delay) }
     val estimator = DuckyScriptEstimator(
