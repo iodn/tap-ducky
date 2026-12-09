@@ -80,6 +80,10 @@ class DuckyScriptValidator {
   static bool isSupportedCommand(String word) =>
       _supportedCommands.contains(word.toUpperCase());
 
+  /// Plain STRING/STRINGLN or an embedded-language alias (e.g.
+  /// STRINGLN_PYTHON). Returns the effective container keyword.
+  static String? stringContainerFor(String word) => _stringContainer(word);
+
   static const _supportedCommands = {
     'REM',
     'REM_BLOCK',
@@ -103,6 +107,7 @@ class DuckyScriptValidator {
     'HOME',
     'END',
     'INSERT',
+    'INS',
     'DELETE',
     'DEL',
     'BACKSPACE',
@@ -260,6 +265,94 @@ class DuckyScriptValidator {
     'MUTE',
     'MOUSE',
     'POINTER',
+    'ELSEIF',
+    'CALL',
+    'CALL_FUNCTION',
+    'CALLFUNCTION',
+    'DEFAULT_STRING_DELAY',
+    'DEFAULTSTRINGDELAY',
+    'STRING_POWERSHELL',
+    'STRINGLN_POWERSHELL',
+    'STRING_BASH',
+    'STRINGLN_BASH',
+    'STRING_BATCH',
+    'STRINGLN_BATCH',
+    'STRING_JAVASCRIPT',
+    'STRINGLN_JAVASCRIPT',
+    'STRING_PYTHON',
+    'STRINGLN_PYTHON',
+    'STRING_RUBY',
+    'STRINGLN_RUBY',
+    'STRING_HTML',
+    'STRINGLN_HTML',
+    'IF_DEFINED_TRUE',
+    'IF_NOT_DEFINED_TRUE',
+    'ELSE_DEFINED',
+    'END_IF_DEFINED',
+    'STAGE',
+    'END_STAGE',
+    'PREPROCESSOR_DISABLED',
+    'INJECT_PAYLOAD_LINE_NUMBER',
+    'INJECT_BREAKPOINT_LINE_NUMBER',
+    'DEBUGGER_BREAKPOINT',
+    'VERSION',
+    'KEYCODE',
+    'INJECT',
+    'KEY_DOWN',
+    'KEY_UP',
+    'MOD_DOWN',
+    'MOD_UP',
+    'MOD_KEY_DOWN',
+    'MOD_KEY_UP',
+    'MEDIA',
+    'LEFTCLICK',
+    'LEFT_CLICK',
+    'RIGHTCLICK',
+    'RIGHT_CLICK',
+    'MIDDLECLICK',
+    'MIDDLE_CLICK',
+    'WHEELCLICK',
+    'WHEEL_CLICK',
+    'MOUSE_MOVE',
+    'MOUSEMOVE',
+    'MOUSE_SCROLL',
+    'MOUSESCROLL',
+    'GLOBE',
+    'SYSRQ',
+    'ALTCHAR',
+    'ALTSTRING',
+    'ALTCODE',
+    'DUCKY_LANG',
+    'EXFIL',
+    'EXFIL_DELAY',
+    'ID',
+    'BT_ID',
+    'BTID',
+    'BLE_ID',
+    'BLEID',
+    'SAVE_ATTACKMODE',
+    'RESTORE_ATTACKMODE',
+    'SAVE_HOST_KEYBOARD_LOCK_STATE',
+    'RESTORE_HOST_KEYBOARD_LOCK_STATE',
+    'WAIT_FOR_CAPS_ON',
+    'WAIT_FOR_CAPS_OFF',
+    'WAIT_FOR_CAPS_CHANGE',
+    'WAIT_FOR_NUM_ON',
+    'WAIT_FOR_NUM_OFF',
+    'WAIT_FOR_NUM_CHANGE',
+    'WAIT_FOR_SCROLL_ON',
+    'WAIT_FOR_SCROLL_OFF',
+    'WAIT_FOR_SCROLL_CHANGE',
+    'HIDE_PAYLOAD',
+    'RESTORE_PAYLOAD',
+    'RESTART_PAYLOAD',
+    'RESET',
+    'WAIT_FOR_STORAGE_ACTIVITY',
+    'WAIT_FOR_STORAGE_INACTIVITY',
+    'ENABLE_SYSTEM_LEDS',
+    'DISABLE_SYSTEM_LEDS',
+    'LED_GREEN',
+    'LED_RED',
   };
 
   static const _commonTypos = {
@@ -408,17 +501,24 @@ class DuckyScriptValidator {
   static const int _commandOverheadMs = 3;
   static const int _maxScriptRepeats = 20000;
   static const _hostOsVariable = r'$_OS';
+  static const _hostDetectedOsVariable = r'$_HOST_OS';
   static const readOnlyHak5Variables = {
-    _hostOsVariable, r'$_CURRENT_VID', r'$_CURRENT_PID', r'$_CURRENT_ATTACKMODE',
-    r'$_RANDOM_INT', r'$_RANDOM_SEED', r'$_RANDOM_LOWER_LETTER_KEYCODE',
+    r'$_CURRENT_VID', r'$_CURRENT_PID', r'$_CURRENT_ATTACKMODE', r'$_STORAGE_ACTIVE',
+    r'$_CAPSLOCK_ON', r'$_NUMLOCK_ON', r'$_SCROLLLOCK_ON',
+    r'$_SAVED_CAPSLOCK_ON', r'$_SAVED_NUMLOCK_ON', r'$_SAVED_SCROLLLOCK_ON',
+    r'$_RECEIVED_HOST_LOCK_LED_REPLY', _hostDetectedOsVariable,
+    r'$_RANDOM_INT', r'$_RANDOM_LOWER_LETTER_KEYCODE',
     r'$_RANDOM_UPPER_LETTER_KEYCODE', r'$_RANDOM_LETTER_KEYCODE',
     r'$_RANDOM_NUMBER_KEYCODE', r'$_RANDOM_SPECIAL_KEYCODE', r'$_RANDOM_CHAR_KEYCODE',
     r'$_RANDOM_UINT16', r'$_RANDOM_ASCII_LOWER_LETTER', r'$_RANDOM_ASCII_UPPER_LETTER',
-    r'$_RANDOM_ASCII_LETTER', r'$_RANDOM_ASCII_NUMBER',
+    r'$_RANDOM_ASCII_LETTER', r'$_RANDOM_ASCII_NUMBER', r'$_RANDOM_ASCII_SPECIAL',
+    r'$_RANDOM_ASCII_CHAR',
   };
-  static const _hostOsExtensions = {'OS_DETECTION', 'OS_DETECT'};
   static const _unsignedHak5Variables = {
-    r'$_RANDOM_MIN', r'$_RANDOM_MAX', r'$_BUTTON_TIMEOUT',
+    r'$_RANDOM_MIN', r'$_RANDOM_MAX', r'$_RANDOM_SEED', r'$_BUTTON_TIMEOUT',
+    r'$_PAYLOAD_PARSE_SPEED', _hostOsVariable,
+    r'$_HOST_CONFIGURATION_REQUEST_COUNT', r'$_JITTER_MAX',
+    r'$_STORAGE_ACTIVITY_TIMEOUT',
   };
   static const writableHak5Variables = {
     ..._unsignedHak5Variables,
@@ -427,6 +527,15 @@ class DuckyScriptValidator {
     r'$_INJECTING_LEDS_ENABLED',
     r'$_SYSTEM_LEDS_ENABLED',
     r'$_BUTTON_PUSH_RECEIVED',
+    r'$_JITTER_ENABLED',
+    r'$_STORAGE_LEDS_ENABLED',
+    r'$_LED_CONTINUOUS_SHOW_STORAGE_ACTIVITY',
+    r'$_EXFIL_LEDS_ENABLED',
+    r'$_LED_SHOW_CAPS',
+    r'$_LED_SHOW_NUM',
+    r'$_LED_SHOW_SCROLL',
+    r'$_LED_SHOW_STORAGE_ACTIVITY',
+    r'$_EXFIL_MODE_ENABLED',
   };
   static const _variableName = r'\$(?:[A-Za-z0-9_]+|\?)';
   static final _variablePattern = RegExp(_variableName);
@@ -452,18 +561,7 @@ class DuckyScriptValidator {
   }
   static final _integerLiteral = RegExp(r'^[+-]?(?:0x[0-9a-f]+|\d+)$', caseSensitive: false);
   static final _defineDeclaration = RegExp(r'^DEFINE\s+(\S+)\s(.*)$', caseSensitive: false);
-  static const unsupportedHak5Variables = {
-    r'$_STORAGE_LEDS_ENABLED',
-    r'$_LED_CONTINUOUS_SHOW_STORAGE_ACTIVITY',
-    r'$_EXFIL_LEDS_ENABLED', r'$_LED_SHOW_CAPS', r'$_LED_SHOW_NUM',
-    r'$_LED_SHOW_SCROLL', r'$_JITTER_ENABLED', r'$_JITTER_MAX',
-    r'$_CAPSLOCK_ON', r'$_NUMLOCK_ON', r'$_SCROLLLOCK_ON',
-    r'$_SAVED_CAPSLOCK_ON', r'$_SAVED_NUMLOCK_ON', r'$_SAVED_SCROLLLOCK_ON',
-    r'$_RECEIVED_HOST_LOCK_LED_REPLY', r'$_STORAGE_ACTIVITY_TIMEOUT',
-    r'$_EXFIL_MODE_ENABLED', r'$_HOST_CONFIGURATION_REQUEST_COUNT',
-    r'$_LED_SHOW_STORAGE_ACTIVITY', r'$_PAYLOAD_PARSE_SPEED', r'$_STORAGE_ACTIVE',
-    r'$_RANDOM_ASCII_SPECIAL', r'$_RANDOM_ASCII_CHAR',
-  };
+  static const unsupportedHak5Variables = <String>{};
 
   ValidationResult validate(
     String script, {
@@ -472,7 +570,7 @@ class DuckyScriptValidator {
     final issues = <ValidationIssue>[];
 
     final normalizedScript = script.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-    final rawLines = normalizedScript.split('\n');
+    final rawLines = _preprocessLines(normalizedScript.split('\n'));
 
     int commandCount = 0;
 
@@ -616,16 +714,11 @@ class DuckyScriptValidator {
     bool isFunctionParameter(String name) =>
         functionParameters.any((parameters) => parameters.contains(name));
 
-    for (int i = 0; i < rawLines.length; i++) {
-      final lineNum = i + 1;
+    for (final sourceLine in rawLines) {
+      final lineNum = sourceLine.number;
 
-      final rawLine = rawLines[i];
+      final rawLine = sourceLine.text;
       final trimmed = rawLine.trim();
-
-      if (extensionStart != null) {
-        if (trimmed.toUpperCase() == 'END_EXTENSION') extensionStart = null;
-        continue;
-      }
 
       if (inRemBlock) {
         if (trimmed.toUpperCase() == 'END_REM') {
@@ -635,9 +728,8 @@ class DuckyScriptValidator {
       }
 
       if (inStringBlock || inStringLnBlock) {
-        final end = inStringLnBlock ? 'END_STRINGLN' : 'END_STRING';
         final upper = trimmed.toUpperCase();
-        if (upper == end) {
+        if (upper == 'END_STRING' || upper == 'END_STRINGLN') {
           if (stringBlockLines.isNotEmpty) {
             typeText(
               stringBlockLines.join(inStringLnBlock ? '\n' : ''),
@@ -649,18 +741,24 @@ class DuckyScriptValidator {
           inStringBlock = false;
           inStringLnBlock = false;
         } else {
-          final text = upper == '\\$end' ? rawLine.replaceFirst('\\', '') : rawLine;
+          final escaped = upper == r'\END_STRING' || upper == r'\END_STRINGLN';
+          final text = escaped ? rawLine.replaceFirst('\\', '') : rawLine;
           stringBlockLines.add(expandDefines(text));
         }
         continue;
       }
 
       if (trimmed.isEmpty) continue;
+      // DuckyScript 3.0 line comments require a literal space after //.
+      if (trimmed.startsWith('// ')) continue;
 
       final parts = trimmed.split(RegExp(r'\s+'));
       if (parts.isEmpty) continue;
 
-      final command = parts[0].toUpperCase();
+      var command = parts[0].toUpperCase();
+      // DuckyScript accepts compact IF(expr) and WHILE(expr) forms.
+      if (command.startsWith('IF(')) command = 'IF';
+      if (command.startsWith('WHILE(')) command = 'WHILE';
       final scope = (ifDepth, whileDepth, tryHasCatch.length, functionParameters.length);
       final activeButtonScope = buttonScope;
       if (activeButtonScope != null) {
@@ -724,6 +822,21 @@ class DuckyScriptValidator {
         continue;
       }
 
+      final stringContainer = _stringContainer(command);
+      if (stringContainer != null) {
+        commandCount++;
+        if (trimmed.length == command.length) {
+          inStringBlock = stringContainer == 'STRING';
+          inStringLnBlock = stringContainer == 'STRINGLN';
+        } else {
+          final text = _stripTrailingStringCloser(
+            expandDefines(rawLine.trimLeft().substring(command.length + 1)),
+          );
+          typeText(text, perCharDelay: 0, addEnter: stringContainer == 'STRINGLN');
+        }
+        continue;
+      }
+
       switch (command) {
         case 'INJECT_VAR':
           commandCount++;
@@ -738,24 +851,87 @@ class DuckyScriptValidator {
           }
           break;
 
-        case 'EXTENSION':
-          final name = parts.skip(1).join(' ').toUpperCase();
-          if (!_hostOsExtensions.contains(name)) {
+        case 'ATTACKMODE': {
+          bool validHex(String value) {
+            var text = value;
+            if (text.length >= 2 &&
+                (text.startsWith('0x') || text.startsWith('0X'))) {
+              text = text.substring(2);
+            }
+            if (text.isEmpty || text.length > 4) return false;
+            return RegExp(r'^[0-9a-fA-F]+$').hasMatch(text);
+          }
+
+          final tokens = expanded
+              .split(RegExp(r'\s+'))
+              .where((token) => token.isNotEmpty)
+              .skip(1);
+          for (final raw in tokens) {
+            final token = raw.toUpperCase();
+            if (token == 'HID' || token == 'OFF' || token == 'STORAGE') {
+              continue;
+            }
+            if (token == 'SERIAL' ||
+                token == 'RNDIS' ||
+                token.startsWith('RNDIS_') ||
+                token == 'ECM_ETHERNET') {
+              issues.add(ValidationIssue(
+                line: lineNum,
+                severity: IssueSeverity.warning,
+                message: 'ATTACKMODE $raw is unavailable; HID stays enabled',
+              ));
+              continue;
+            }
+            if (token.startsWith('VID_') || token.startsWith('PID_')) {
+              final value = raw.substring(4);
+              final valid = value.toUpperCase() == 'RANDOM' ||
+                  (value.startsWith(r'$') && value.length > 1) ||
+                  validHex(value);
+              if (!valid) {
+                issues.add(ValidationIssue(
+                  line: lineNum,
+                  severity: IssueSeverity.error,
+                  message: "unsupported ATTACKMODE token '$raw'",
+                ));
+              }
+              continue;
+            }
+            if (token.startsWith('MAN_') ||
+                token.startsWith('PROD_') ||
+                token.startsWith('SERIAL_')) {
+              continue;
+            }
             issues.add(ValidationIssue(
               line: lineNum,
               severity: IssueSeverity.error,
-              message: 'Unsupported extension: $name',
+              message: "unsupported ATTACKMODE token '$raw'",
             ));
           }
-          extensionStart = lineNum;
+          break;
+        }
+
+        case 'EXTENSION':
+          if (extensionStart != null) {
+            issues.add(ValidationIssue(
+              line: lineNum,
+              severity: IssueSeverity.error,
+              message: 'nested EXTENSION',
+            ));
+          } else {
+            extensionStart = lineNum;
+          }
           break;
 
         case 'END_EXTENSION':
-          issues.add(ValidationIssue(
-            line: lineNum,
-            severity: IssueSeverity.error,
-            message: 'END_EXTENSION without EXTENSION',
-          ));
+          if (extensionStart == null) {
+            issues.add(ValidationIssue(
+              line: lineNum,
+              severity: IssueSeverity.error,
+              message: 'END_EXTENSION without EXTENSION',
+            ));
+          } else {
+            extensionStart = null;
+          }
           break;
 
         case 'REM':
@@ -763,18 +939,6 @@ class DuckyScriptValidator {
 
         case 'REM_BLOCK':
           inRemBlock = true;
-          break;
-
-        case 'STRING':
-        case 'STRINGLN':
-          commandCount++;
-          if (trimmed.length == command.length) {
-            inStringBlock = command == 'STRING';
-            inStringLnBlock = command == 'STRINGLN';
-          } else {
-            final text = expandDefines(rawLine.trimLeft().substring(command.length + 1));
-            typeText(text, perCharDelay: 0, addEnter: command == 'STRINGLN');
-          }
           break;
 
         case 'STRING_DELAY':
@@ -1053,6 +1217,8 @@ class DuckyScriptValidator {
           break;
 
         case 'ELSE':
+        case 'ELSE_IF':
+        case 'ELSEIF':
           if (ifDepth <= 0) {
             issues.add(ValidationIssue(
               line: lineNum,
@@ -1064,6 +1230,8 @@ class DuckyScriptValidator {
 
         case 'END_IF':
         case 'ENDIF':
+        case 'END_IF()':
+        case '}':
           if (ifDepth <= 0) {
             issues.add(ValidationIssue(
               line: lineNum,
@@ -1083,6 +1251,7 @@ class DuckyScriptValidator {
 
         case 'END_WHILE':
         case 'ENDWHILE':
+        case 'END_WHILE()':
           if (whileDepth <= 0) {
             issues.add(ValidationIssue(
               line: lineNum,
@@ -1167,6 +1336,116 @@ class DuckyScriptValidator {
           overheadMs += oMs;
           lastCommandTotalMs = kMs + oMs;
           addDefaultDelayIfAny();
+          break;
+
+        case 'KEYCODE':
+        case 'INJECT':
+        case 'KEY_DOWN':
+        case 'KEY_UP':
+        case 'MOD_KEY_DOWN':
+        case 'MOD_KEY_UP':
+        case 'MEDIA':
+        case 'GLOBE':
+        case 'SYSRQ':
+        case 'LEFTCLICK':
+        case 'LEFT_CLICK':
+        case 'RIGHTCLICK':
+        case 'RIGHT_CLICK':
+        case 'MIDDLECLICK':
+        case 'MIDDLE_CLICK':
+        case 'WHEELCLICK':
+        case 'WHEEL_CLICK':
+          commandCount++;
+          commitCommand(keyCount: 1, perCharDelayMs: 0, charCount: 0);
+          break;
+
+        case 'ALTCHAR':
+          commandCount++;
+          commitCommand(
+            keyCount: parts.length > 1 ? parts[1].length : 0,
+            perCharDelayMs: 0,
+            charCount: 0,
+          );
+          break;
+
+        case 'ALTSTRING':
+        case 'ALTCODE':
+          commandCount++;
+          final altSource = rawLine.trimLeft();
+          final altText = altSource.length > command.length
+              ? altSource.substring(command.length + 1)
+              : '';
+          commitCommand(
+            keyCount: altText.codeUnits.where((c) => c >= 0x20 && c <= 0x7e).length,
+            perCharDelayMs: 0,
+            charCount: 0,
+          );
+          break;
+
+        case 'MOUSE_MOVE':
+        case 'MOUSEMOVE':
+          commandCount++;
+          final moveMs = _baseMouseMs;
+          keyTimeMs += moveMs;
+          overheadMs += _commandOverheadMs;
+          lastCommandTotalMs = moveMs + _commandOverheadMs;
+          addDefaultDelayIfAny();
+          break;
+
+        case 'MOUSE_SCROLL':
+        case 'MOUSESCROLL':
+          commandCount++;
+          final scrollMs = _baseMouseMs;
+          keyTimeMs += scrollMs;
+          overheadMs += _commandOverheadMs;
+          lastCommandTotalMs = scrollMs + _commandOverheadMs;
+          addDefaultDelayIfAny();
+          break;
+
+        case 'CALL':
+        case 'CALL_FUNCTION':
+        case 'CALLFUNCTION':
+        case 'MOD_DOWN':
+        case 'MOD_UP':
+        case 'DUCKY_LANG':
+        case 'EXFIL':
+        case 'EXFIL_DELAY':
+        case 'ID':
+        case 'BT_ID':
+        case 'BTID':
+        case 'BLE_ID':
+        case 'BLEID':
+        case 'SAVE_ATTACKMODE':
+        case 'RESTORE_ATTACKMODE':
+        case 'SAVE_HOST_KEYBOARD_LOCK_STATE':
+        case 'RESTORE_HOST_KEYBOARD_LOCK_STATE':
+        case 'WAIT_FOR_CAPS_ON':
+        case 'WAIT_FOR_CAPS_OFF':
+        case 'WAIT_FOR_CAPS_CHANGE':
+        case 'WAIT_FOR_NUM_ON':
+        case 'WAIT_FOR_NUM_OFF':
+        case 'WAIT_FOR_NUM_CHANGE':
+        case 'WAIT_FOR_SCROLL_ON':
+        case 'WAIT_FOR_SCROLL_OFF':
+        case 'WAIT_FOR_SCROLL_CHANGE':
+        case 'HIDE_PAYLOAD':
+        case 'RESTORE_PAYLOAD':
+        case 'RESTART_PAYLOAD':
+        case 'RESET':
+        case 'WAIT_FOR_STORAGE_ACTIVITY':
+        case 'WAIT_FOR_STORAGE_INACTIVITY':
+        case 'ENABLE_SYSTEM_LEDS':
+        case 'DISABLE_SYSTEM_LEDS':
+        case 'STAGE':
+        case 'END_STAGE':
+        case 'PREPROCESSOR_DISABLED':
+        case 'INJECT_PAYLOAD_LINE_NUMBER':
+        case 'INJECT_BREAKPOINT_LINE_NUMBER':
+        case 'DEBUGGER_BREAKPOINT':
+        case 'VERSION':
+        case 'END_STRING':
+        case 'END_STRINGLN':
+        case 'END_REM':
           break;
 
         default:
@@ -1412,6 +1691,7 @@ class DuckyScriptValidator {
       case 'HOME':
       case 'END':
       case 'INSERT':
+      case 'INS':
       case 'CAPSLOCK':
       case 'NUMLOCK':
       case 'SCROLLLOCK':
@@ -1530,4 +1810,247 @@ class DuckyScriptValidator {
     }
     return matrix[len1][len2];
   }
+}
+
+class _SourceLine {
+  const _SourceLine(this.number, this.text);
+
+  final int number;
+  final String text;
+}
+
+class _GuardFrame {
+  _GuardFrame(this.line, this.condition);
+
+  final int line;
+  final bool condition;
+  bool elseSeen = false;
+}
+
+const _embeddedStringLanguages = {
+  'POWERSHELL',
+  'BASH',
+  'BATCH',
+  'JAVASCRIPT',
+  'PYTHON',
+  'RUBY',
+  'HTML',
+};
+
+/// Plain STRING/STRINGLN and the embedded-language containers are the same
+/// block type; the language suffix only documents the pasted text.
+String? _stringContainer(String command) {
+  final upper = command.toUpperCase();
+  if (upper == 'STRING' || upper == 'STRINGLN') return upper;
+  final separator = upper.indexOf('_');
+  if (separator <= 0) return null;
+  if (!_embeddedStringLanguages.contains(upper.substring(separator + 1))) {
+    return null;
+  }
+  final base = upper.substring(0, separator);
+  return (base == 'STRING' || base == 'STRINGLN') ? base : null;
+}
+
+String _keywordOf(String line) =>
+    line.trim().split(RegExp(r'\s+')).first.toUpperCase();
+
+String _restAfterKeyword(String line) {
+  final trimmed = line.trim();
+  final match = RegExp(r'^\S+\s*(.*)$').firstMatch(trimmed);
+  return match?.group(1)?.trim() ?? '';
+}
+
+bool _truthyDefine(String? value) {
+  if (value == null) return false;
+  final v = value.trim();
+  if (v.toUpperCase() == 'TRUE') return true;
+  if (v.toUpperCase() == 'FALSE') return false;
+  var numeric = int.tryParse(v);
+  if (numeric == null && v.toLowerCase().startsWith('0x')) {
+    numeric = int.tryParse(v.substring(2), radix: 16);
+  } else if (numeric == null && v.toLowerCase().startsWith('-0x')) {
+    final inner = int.tryParse(v.substring(3), radix: 16);
+    numeric = inner == null ? null : -inner;
+  }
+  return numeric != null && numeric != 0;
+}
+
+List<_SourceLine> _preprocessLines(List<String> lines) =>
+    _expandInlineRepeats(_applyDefinedGuards(lines));
+
+List<String> _applyDefinedGuards(List<String> lines) {
+  final output = List<String>.filled(lines.length, '');
+  final frames = <_GuardFrame>[];
+  final defines = <String, String>{};
+  var inRemBlock = false;
+  String? stringBlockEnd;
+
+  bool included() =>
+      frames.every((frame) => frame.elseSeen ? !frame.condition : frame.condition);
+
+  for (var index = 0; index < lines.length; index++) {
+    final raw = lines[index];
+    final trimmed = raw.trim();
+    final keyword = _keywordOf(raw);
+
+    if (stringBlockEnd != null) {
+      if (trimmed.toUpperCase() == 'END_STRING' ||
+        trimmed.toUpperCase() == 'END_STRINGLN') {
+        stringBlockEnd = null;
+      }
+      output[index] = included() ? raw : '';
+      continue;
+    }
+    if (inRemBlock) {
+      if (trimmed.toUpperCase() == 'END_REM') inRemBlock = false;
+      output[index] = included() ? raw : '';
+      continue;
+    }
+    if (keyword == 'REM') {
+      output[index] = included() ? raw : '';
+      continue;
+    }
+    if (keyword == 'REM_BLOCK') {
+      inRemBlock = true;
+      output[index] = included() ? raw : '';
+      continue;
+    }
+    final container = _stringContainer(keyword);
+    if (container != null && _restAfterKeyword(raw).isEmpty) {
+      stringBlockEnd = 'END_$container';
+      output[index] = included() ? raw : '';
+      continue;
+    }
+
+    final directive = keyword.replaceAll('_', '');
+    switch (directive) {
+      case 'IFDEFINEDTRUE':
+      case 'IFNOTDEFINEDTRUE':
+        if (frames.length >= 64) break;
+        final label =
+            _restAfterKeyword(raw).replaceFirst(RegExp(r'^#'), '').toUpperCase();
+        var condition = _truthyDefine(label.isEmpty ? null : defines[label]);
+        if (directive == 'IFNOTDEFINEDTRUE') condition = !condition;
+        frames.add(_GuardFrame(index + 1, condition));
+        output[index] = '';
+        break;
+      case 'ELSEDEFINED':
+        if (frames.isNotEmpty) frames.last.elseSeen = !frames.last.elseSeen;
+        output[index] = '';
+        break;
+      case 'ENDIFDEFINED':
+        if (frames.isNotEmpty) frames.removeLast();
+        output[index] = '';
+        break;
+      case 'DEFINE':
+        if (!included()) {
+          output[index] = '';
+        } else {
+          final declaration = RegExp(r'^DEFINE\s+(\S+)\s(.*)$',
+                  caseSensitive: false)
+              .firstMatch(raw.trimLeft());
+          if (declaration != null) {
+            defines[declaration
+                .group(1)!
+                .replaceFirst(RegExp(r'^#'), '')
+                .toUpperCase()] = declaration.group(2)!;
+          }
+          output[index] = raw;
+        }
+        break;
+      default:
+        output[index] = included() ? raw : '';
+    }
+  }
+  return output;
+}
+
+List<_SourceLine> _expandInlineRepeats(List<String> lines) {
+  var current = <_SourceLine>[
+    for (var index = 0; index < lines.length; index++)
+      _SourceLine(index + 1, lines[index]),
+  ];
+  var remaining = 20000;
+  var passes = 0;
+  while (true) {
+    var changed = false;
+    final next = <_SourceLine>[];
+    var inRemBlock = false;
+    String? stringBlockEnd;
+
+    for (final source in current) {
+      final raw = source.text;
+      final trimmed = raw.trim();
+      final keyword = _keywordOf(raw);
+      if (stringBlockEnd != null) {
+        if (trimmed.toUpperCase() == 'END_STRING' ||
+          trimmed.toUpperCase() == 'END_STRINGLN') {
+          stringBlockEnd = null;
+        }
+        next.add(source);
+        continue;
+      }
+      if (inRemBlock) {
+        if (trimmed.toUpperCase() == 'END_REM') inRemBlock = false;
+        next.add(source);
+        continue;
+      }
+      if (keyword == 'REM') {
+        next.add(source);
+        continue;
+      }
+      if (keyword == 'REM_BLOCK') {
+        inRemBlock = true;
+        next.add(source);
+        continue;
+      }
+      final rest = _restAfterKeyword(raw);
+      final container = _stringContainer(keyword);
+      if (container != null && rest.isEmpty) {
+        stringBlockEnd = 'END_$container';
+        next.add(source);
+        continue;
+      }
+      if (keyword.replaceAll('_', '') == 'REPEAT') {
+        final tokens = rest.split(RegExp(r'\s+'));
+        final countToken = tokens.first;
+        final commandText = tokens.length > 1 ? tokens.skip(1).join(' ') : '';
+        final count = countToken.toLowerCase().startsWith('0x')
+            ? int.tryParse(countToken.substring(2), radix: 16)
+            : int.tryParse(countToken);
+        if (count != null && count > 0 && commandText.isNotEmpty) {
+          if (count > remaining) {
+            next.add(source);
+            continue;
+          }
+          remaining -= count;
+          for (var copy = 0; copy < count; copy++) {
+            next.add(_SourceLine(source.number, commandText));
+          }
+          changed = true;
+          continue;
+        }
+      }
+      next.add(source);
+    }
+
+    if (!changed) return next;
+    passes++;
+    if (passes > 32) return next;
+    current = next;
+  }
+}
+
+/// DuckyScript accepts STRING hello END_STRING and STRINGLN hi END_STRINGLN
+/// single-line forms; the trailing closer is not typed.
+String _stripTrailingStringCloser(String text) {
+  final trimmedEnd = text.trimRight();
+  for (final closer in const ['END_STRINGLN', 'END_STRING']) {
+    if (trimmedEnd.length < closer.length) continue;
+    final start = trimmedEnd.length - closer.length;
+    if (trimmedEnd.substring(start).toUpperCase() != closer) continue;
+    if (start > 0 && trimmedEnd[start - 1].trim().isNotEmpty) continue;
+    return trimmedEnd.substring(0, start).trimRight();
+  }
+  return text;
 }

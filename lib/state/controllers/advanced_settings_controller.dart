@@ -1,10 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../data/models/advanced_settings.dart';
 import '../providers.dart';
 
-final advancedSettingsControllerProvider = AsyncNotifierProvider<AdvancedSettingsController, AdvancedSettings>(
-  AdvancedSettingsController.new,
-);
+final advancedSettingsControllerProvider =
+    AsyncNotifierProvider<AdvancedSettingsController, AdvancedSettings>(
+      AdvancedSettingsController.new,
+    );
 
 class AdvancedSettingsController extends AsyncNotifier<AdvancedSettings> {
   Future<void> _layoutUpdates = Future.value();
@@ -12,6 +14,8 @@ class AdvancedSettingsController extends AsyncNotifier<AdvancedSettings> {
   static const List<String> _knownHotkeyActions = <String>[
     'stop_execution',
     'arm_toggle',
+    'arm_toggle_usb',
+    'arm_toggle_ble',
     'execute_recent',
     'execute_selected',
   ];
@@ -29,9 +33,18 @@ class AdvancedSettingsController extends AsyncNotifier<AdvancedSettings> {
 
   Future<void> setKeyboardLayout(String layout) => _queueLayoutUpdate(() async {
     final current = state.value ?? AdvancedSettings.defaults();
-    final option = current.copyWith(keyboardLayout: layout).keyboardLayoutOption;
-    if (option == null) throw ArgumentError.value(layout, 'layout', 'Unsupported keyboard layout');
-    await ref.read(platformGadgetServiceProvider).setKeyboardLayout(option.backendId);
+    final option = current
+        .copyWith(keyboardLayout: layout)
+        .keyboardLayoutOption;
+    if (option == null)
+      throw ArgumentError.value(
+        layout,
+        'layout',
+        'Unsupported keyboard layout',
+      );
+    await ref
+        .read(platformGadgetServiceProvider)
+        .setKeyboardLayout(option.backendId);
     await _save((state.value ?? current).copyWith(keyboardLayout: option.id));
   });
 
@@ -45,14 +58,51 @@ class AdvancedSettingsController extends AsyncNotifier<AdvancedSettings> {
     await _save(current.copyWith(defaultPid: pid));
   }
 
+  Future<void> applyUsbIdentity({
+    required String vid,
+    required String pid,
+    required String manufacturer,
+    required String product,
+  }) async {
+    final current = state.value ?? AdvancedSettings.defaults();
+    await _save(
+      current.copyWith(
+        defaultVid: vid,
+        defaultPid: pid,
+        defaultManufacturer: manufacturer,
+        defaultProduct: product,
+      ),
+    );
+  }
+
+  Future<void> resetUsbIdentity() async {
+    final defaults = AdvancedSettings.defaults();
+    final current = state.value ?? defaults;
+    await _save(
+      current.copyWith(
+        defaultVid: defaults.defaultVid,
+        defaultPid: defaults.defaultPid,
+        defaultManufacturer: '',
+        defaultProduct: '',
+      ),
+    );
+  }
+
   Future<void> setPreferredUdc(String udc) async {
     final current = state.value ?? AdvancedSettings.defaults();
-    await _save(current.copyWith(preferredUdc: AdvancedSettings.normalizePreferredUdc(udc)));
+    await _save(
+      current.copyWith(
+        preferredUdc: AdvancedSettings.normalizePreferredUdc(udc),
+      ),
+    );
   }
 
   Future<void> addCommandPreset(String preset) async {
     final current = state.value ?? AdvancedSettings.defaults();
-    final next = [...current.commandPresets, preset].where((s) => s.trim().isNotEmpty).toList();
+    final next = [
+      ...current.commandPresets,
+      preset,
+    ].where((s) => s.trim().isNotEmpty).toList();
     await _save(current.copyWith(commandPresets: next));
   }
 
@@ -61,7 +111,11 @@ class AdvancedSettingsController extends AsyncNotifier<AdvancedSettings> {
     if (index < 0 || index >= current.commandPresets.length) return;
     final next = [...current.commandPresets];
     next[index] = preset;
-    await _save(current.copyWith(commandPresets: next.where((s) => s.trim().isNotEmpty).toList()));
+    await _save(
+      current.copyWith(
+        commandPresets: next.where((s) => s.trim().isNotEmpty).toList(),
+      ),
+    );
   }
 
   Future<void> removeCommandPreset(int index) async {
@@ -96,15 +150,27 @@ class AdvancedSettingsController extends AsyncNotifier<AdvancedSettings> {
     await _save(_sanitizeHotkeys(current.copyWith(hotkeys: next)));
   }
 
+  Future<void> setExecuteSelectedPayloadId(String payloadId) async {
+    final current = state.value ?? AdvancedSettings.defaults();
+    final id = payloadId.trim();
+    if (current.executeSelectedPayloadId == id) return;
+    await _save(current.copyWith(executeSelectedPayloadId: id));
+  }
+
   Future<void> resetToDefaults() => _queueLayoutUpdate(() async {
     final defaults = AdvancedSettings.defaults();
-    await ref.read(platformGadgetServiceProvider).setKeyboardLayout(defaults.keyboardLayoutBackendId);
+    await ref
+        .read(platformGadgetServiceProvider)
+        .setKeyboardLayout(defaults.keyboardLayoutBackendId);
     await _save(defaults);
   });
 
   Future<void> _queueLayoutUpdate(Future<void> Function() update) {
     final pending = _layoutUpdates.then((_) => update());
-    _layoutUpdates = pending.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    _layoutUpdates = pending.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
     return pending;
   }
 

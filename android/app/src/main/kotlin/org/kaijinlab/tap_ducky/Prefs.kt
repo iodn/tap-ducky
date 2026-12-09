@@ -59,6 +59,13 @@ class Prefs(context: Context) {
       sp.edit().putString(KEY_DESIRED_ROLE, value).apply()
     }
 
+  /** Name advertised over Bluetooth LE; null uses the built-in default. */
+  var bleAdvertisedName: String?
+    get() = sp.getString(KEY_BLE_ADVERTISED_NAME, null)
+    set(value) {
+      sp.edit().putString(KEY_BLE_ADVERTISED_NAME, value).apply()
+    }
+
   /** Version of the prepared HID layout. Older layouts must be re-prepared. */
   var preparedVersion: Int
     get() = sp.getInt(KEY_PREPARED_VERSION, 0)
@@ -101,6 +108,53 @@ class Prefs(context: Context) {
 
   val pendingSharedGadget: Boolean
     get() = sp.getBoolean(KEY_PENDING_SHARED_GADGET, false)
+
+  /** Size used when TapDucky creates or formats the FAT16 storage image. */
+  var storageImageSizeBytes: Long
+    get() = sp.getLong(KEY_STORAGE_IMAGE_SIZE, StorageImage.DEFAULT_SIZE_BYTES)
+      .coerceIn(StorageImage.MIN_SIZE_BYTES, StorageImage.MAX_SIZE_BYTES)
+    set(value) {
+      sp.edit()
+        .putLong(
+          KEY_STORAGE_IMAGE_SIZE,
+          value.coerceIn(StorageImage.MIN_SIZE_BYTES, StorageImage.MAX_SIZE_BYTES),
+        )
+        .apply()
+    }
+
+  /** True while TapDucky's own mass-storage LUN may still be linked. */
+  val storageLunAttached: Boolean
+    get() = sp.getBoolean(KEY_STORAGE_LUN_ATTACHED, false)
+
+  fun setStorageLunAttached(attached: Boolean) {
+    sp.edit().putBoolean(KEY_STORAGE_LUN_ATTACHED, attached).apply()
+  }
+
+  /** True while ATTACKMODE OFF left the USB data lines disconnected. */
+  val attackModeDetached: Boolean
+    get() = sp.getBoolean(KEY_ATTACKMODE_DETACHED, false)
+
+  fun setAttackModeDetached(detached: Boolean) {
+    sp.edit().putBoolean(KEY_ATTACKMODE_DETACHED, detached).apply()
+  }
+
+  /** True while an ATTACKMODE identity spoof may still be applied. */
+  val attackModeSpoofActive: Boolean
+    get() = sp.getBoolean(KEY_ATTACKMODE_SPOOF_ACTIVE, false)
+
+  /** Serialized session baseline needed to undo a persisted spoof. */
+  val attackModeSpoofBaseline: String?
+    get() = sp.getString(KEY_ATTACKMODE_SPOOF_BASELINE, null)
+
+  fun setAttackModeSpoof(active: Boolean, baselineJson: String?) {
+    val editor = sp.edit().putBoolean(KEY_ATTACKMODE_SPOOF_ACTIVE, active)
+    if (baselineJson != null) {
+      editor.putString(KEY_ATTACKMODE_SPOOF_BASELINE, baselineJson)
+    } else {
+      editor.remove(KEY_ATTACKMODE_SPOOF_BASELINE)
+    }
+    editor.apply()
+  }
 
   val pendingSeparateGadget: Boolean
     get() = sp.getBoolean(KEY_PENDING_SEPARATE_GADGET, false)
@@ -299,6 +353,11 @@ class Prefs(context: Context) {
     private const val KEY_ACTIVE_PROFILE_ID = "active_profile_id"
     private const val KEY_PENDING_PROFILE_ID = "pending_profile_id"
     private const val KEY_SHARED_CONTROLLER = "shared_controller"
+    private const val KEY_STORAGE_LUN_ATTACHED = "storage_lun_attached"
+    private const val KEY_STORAGE_IMAGE_SIZE = "storage_image_size_bytes"
+    private const val KEY_ATTACKMODE_DETACHED = "attackmode_detached"
+    private const val KEY_ATTACKMODE_SPOOF_ACTIVE = "attackmode_spoof_active"
+    private const val KEY_ATTACKMODE_SPOOF_BASELINE = "attackmode_spoof_baseline"
     private const val KEY_ORIGINAL_STOCK_UDC = "original_stock_udc"
     private const val KEY_ORIGINAL_STOCK_LAYOUT = "original_stock_layout"
     private const val KEY_ACTIVE_ROLE_TYPE = "active_role_type"
@@ -308,6 +367,7 @@ class Prefs(context: Context) {
     private const val KEY_ACTIVE_MEDIA_DEV = "active_media_dev"
     private const val KEY_ARMED = "armed"
     private const val KEY_DESIRED_ROLE = "desired_role"
+    private const val KEY_BLE_ADVERTISED_NAME = "ble_advertised_name"
     private const val KEY_PREPARED_VERSION = "prepared_version"
     private const val KEY_PREV_SYS_USB_CONFIG = "prev_sys_usb_config"
     private const val KEY_PREV_SYS_USB_STATE = "prev_sys_usb_state"

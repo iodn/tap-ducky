@@ -6,6 +6,10 @@ import java.util.regex.Pattern
 import kotlin.random.Random
 
 internal const val MAX_SCRIPT_REPEATS = 20_000
+private const val MAX_DEFINED_GUARDS = 64
+private const val MAX_REPEAT_EXPANSION_PASSES = 32
+private const val MAX_PAYLOAD_RESTARTS = 1000
+private const val GLOBE_CONSUMER_USAGE = 0x29D
 
 data class DuckyCommand(
   val type: CommandType,
@@ -20,6 +24,7 @@ enum class CommandType {
   STRING,
   STRINGLN,
   STRING_DELAY,
+  DEFAULT_STRING_DELAY,
   STRING_BLOCK_START,
   STRING_BLOCK_END,
   STRINGLN_BLOCK_START,
@@ -30,6 +35,33 @@ enum class CommandType {
   KEY,
   KEYDOWN,
   KEYUP,
+  KEYCODE,
+  RAW_KEY_DOWN,
+  RAW_KEY_UP,
+  RAW_MOD_DOWN,
+  RAW_MOD_UP,
+  RAW_MOD_KEY_DOWN,
+  RAW_MOD_KEY_UP,
+  MEDIA_KEY,
+  GLOBE,
+  SYSRQ,
+  ALTCHAR,
+  ALTSTRING,
+  DUCKY_LANG,
+  EXFIL,
+  EXFIL_DELAY,
+  IDENTITY,
+  SAVE_ATTACKMODE,
+  RESTORE_ATTACKMODE,
+  SAVE_LOCK_STATE,
+  RESTORE_LOCK_STATE,
+  WAIT_FOR_LOCK_STATE,
+  HIDE_PAYLOAD,
+  RESTORE_PAYLOAD,
+  RESTART_PAYLOAD,
+  RESET_INPUT,
+  SYSTEM_LEDS,
+  STORAGE_WAIT,
   HOLD,
   RELEASE,
   INJECT_MOD,
@@ -149,6 +181,122 @@ enum class CommandType {
   UNKNOWN
 }
 
+/**
+ * Expand legacy `REPEAT <n>` commands (repeat the previous command) inside a
+ * flat command list. BUTTON_DEF bodies are expanded against their own body so
+ * a REPEAT inside a handler targets the handler's previous command. Function
+ * bodies are passed here separately by the executor/estimator.
+ */
+internal fun expandRepeatCommands(commands: List<DuckyCommand>): List<DuckyCommand> {
+  val result = mutableListOf<DuckyCommand>()
+  var lastAdded: DuckyCommand? = null
+  var i = 0
+  while (i < commands.size) {
+    val cmd = commands[i]
+    if (cmd.type == CommandType.BUTTON_DEF) {
+      result.add(cmd)
+      val body = mutableListOf<DuckyCommand>()
+      i++
+      while (i < commands.size && commands[i].type != CommandType.END_BUTTON) {
+        body.add(commands[i])
+        i++
+      }
+      require(i < commands.size) { "Line ${cmd.lineNumber}: missing END_BUTTON" }
+      result.addAll(expandRepeatCommands(body))
+      result.add(commands[i]) // END_BUTTON
+      i++
+      lastAdded = null
+      continue
+    }
+    when (cmd.type) {
+      CommandType.REPEAT -> {
+        val target = lastAdded
+          ?: throw IllegalArgumentException("Line ${cmd.lineNumber}: REPEAT has no previous command")
+        val count = cmd.args.single().toInt()
+        repeat(count) { result.add(target) }
+      }
+
+      else -> {
+        result.add(cmd)
+        lastAdded = cmd
+      }
+    }
+    i++
+  }
+  return result
+}
+
+private val EMBEDDED_STRING_LANGUAGES = setOf(
+  "POWERSHELL",
+  "BASH",
+  "BATCH",
+  "JAVASCRIPT",
+  "PYTHON",
+  "RUBY",
+  "HTML",
+)
+
+/**
+ * DuckyScript 3.0 embedded-language string containers are pure aliases of
+ * STRING/STRINGLN; the language name only documents the pasted text. The
+ * keyword is the raw first token (underscores preserved).
+ */
+internal fun embeddedStringType(keyword: String): CommandType? {
+  val k = keyword.uppercase(Locale.US)
+  if (k == "STRING") return CommandType.STRING
+  if (k == "STRINGLN") return CommandType.STRINGLN
+  val separator = k.indexOf('_')
+  if (separator <= 0) return null
+  if (k.substring(separator + 1) !in EMBEDDED_STRING_LANGUAGES) return null
+  return when (k.substring(0, separator)) {
+    "STRING" -> CommandType.STRING
+    "STRINGLN" -> CommandType.STRINGLN
+    else -> null
+  }
+}
+
+/**
+ * DuckyScript 3.0 substitutes `$NAME` inside STRING text at runtime. Unknown
+ * names stay literal; `$?` is deliberately not substituted here so DuckyScript
+ * 1.0 shell snippets such as `STRING echo $?` keep typing literally.
+ * Inserted digits are not rescanned.
+ */
+private val TEXT_VARIABLE_PATTERN = Regex("\\$[A-Za-z0-9_]+")
+
+internal fun substituteTextVariables(text: String, resolve: (String) -> Int?): String {
+  if (!text.contains('$')) return text
+  return TEXT_VARIABLE_PATTERN.replace(text) { match ->
+    resolve(match.value)?.toString() ?: match.value
+  }
+}
+
+/**
+ * Map a DuckyScript DUCKY_LANG code onto one of TapDucky's built-in layouts.
+ * Unknown codes fall back to US, matching DuckyScript's en-US reset behavior.
+ */
+internal fun duckyLanguageLayout(code: String): Int = when (code.trim().lowercase(Locale.US)) {
+  "en", "en-us", "us" -> KeyboardLayout.LAYOUT_US
+  "de", "de-de" -> KeyboardLayout.LAYOUT_DE
+  "fr", "fr-fr" -> KeyboardLayout.LAYOUT_FR
+  "es", "es-es" -> KeyboardLayout.LAYOUT_ES
+  "it", "it-it" -> KeyboardLayout.LAYOUT_IT
+  "pt", "pt-pt" -> KeyboardLayout.LAYOUT_PT
+  "sv", "sv-se" -> KeyboardLayout.LAYOUT_SV
+  "no", "nb", "nb-no" -> KeyboardLayout.LAYOUT_NO
+  "da", "dk", "da-dk" -> KeyboardLayout.LAYOUT_DK
+  "fi", "fi-fi" -> KeyboardLayout.LAYOUT_FI
+  "ru", "ru-ru" -> KeyboardLayout.LAYOUT_RU
+  "tr", "tr-tr" -> KeyboardLayout.LAYOUT_TR
+  "si", "sl" -> KeyboardLayout.LAYOUT_SI
+  "hr" -> KeyboardLayout.LAYOUT_HR
+  "gb", "en-gb", "uk" -> KeyboardLayout.LAYOUT_GB
+  "ca", "fr-ca" -> KeyboardLayout.LAYOUT_CA
+  "br", "pt-br" -> KeyboardLayout.LAYOUT_BR
+  "be", "nl-be" -> KeyboardLayout.LAYOUT_BE
+  "hu" -> KeyboardLayout.LAYOUT_HU
+  else -> KeyboardLayout.LAYOUT_US
+}
+
 class DuckyScriptParser {
   internal var readsButtonPress = false
     private set
@@ -177,23 +325,18 @@ class DuckyScriptParser {
     defines.clear()
     definePattern = null
     val commands = mutableListOf<DuckyCommand>()
-    val lines = script.lines()
+    val lines = preprocessSource(script.lines())
     var inRemBlock = false
-    var inOsExtension = false
+    var inExtension = false
     var stringBlockType: CommandType? = null
     val stringBlockLines = mutableListOf<String>()
     var blockStart = 0
     var remainingRepeats = MAX_SCRIPT_REPEATS
     var lineNumber = 0
 
-    for (raw in lines) {
-      lineNumber++
+    for ((sourceLine, raw) in lines) {
+      lineNumber = sourceLine
       val trimmed = raw.trim()
-
-      if (inOsExtension) {
-        if (trimmed.equals("END_EXTENSION", ignoreCase = true)) inOsExtension = false
-        continue
-      }
 
       if (inRemBlock) {
         if (trimmed.equals("END_REM", ignoreCase = true)) {
@@ -204,8 +347,10 @@ class DuckyScriptParser {
 
       val blockType = stringBlockType
       if (blockType != null) {
-        val end = "END_${blockType.name}"
-        if (trimmed.equals(end, ignoreCase = true)) {
+        // DuckyScript accepts either string closer for both block forms.
+        if (trimmed.equals("END_STRING", ignoreCase = true) ||
+          trimmed.equals("END_STRINGLN", ignoreCase = true)
+        ) {
           if (stringBlockLines.isNotEmpty()) {
             val separator = if (blockType == CommandType.STRINGLN) "\n" else ""
             commands.add(DuckyCommand(blockType, listOf(stringBlockLines.joinToString(separator)), blockStart))
@@ -213,16 +358,22 @@ class DuckyScriptParser {
           stringBlockType = null
           stringBlockLines.clear()
         } else {
-          val text = if (trimmed.equals("\\$end", ignoreCase = true)) raw.replaceFirst("\\", "") else raw
+          val escapedCloser = trimmed.startsWith("\\") &&
+            (trimmed.substring(1).equals("END_STRING", ignoreCase = true) ||
+              trimmed.substring(1).equals("END_STRINGLN", ignoreCase = true))
+          val text = if (escapedCloser) raw.replaceFirst("\\", "") else raw
           stringBlockLines.add(expandDefines(text))
         }
         continue
       }
 
       if (trimmed.isEmpty()) continue
+      // Payload Studio / DuckyScript 3.0 line comments require a space after
+      // the slashes; "//text" is not a comment.
+      if (trimmed.length >= 3 && trimmed[0] == '/' && trimmed[1] == '/' && trimmed[2] == ' ') continue
       val sourceKeyword = trimmed.takeWhile { !it.isWhitespace() }
       when (sourceKeyword.uppercase(Locale.US)) {
-        "REM" -> continue
+        "REM", "END_STRING", "END_STRINGLN", "END_REM" -> continue
         "DEFINE" -> {
           defineDeclaration.matchEntire(raw.trimStart())?.let { declaration ->
             defines[declaration.groupValues[1]] = declaration.groupValues[2]
@@ -236,15 +387,19 @@ class DuckyScriptParser {
           continue
         }
         "EXTENSION" -> {
-          val name = trimmed.drop(sourceKeyword.length).trim().uppercase(Locale.US)
-          require(name in DuckyScriptHostOs.extensionNames) {
-            "Line $lineNumber: unsupported extension $name"
-          }
-          inOsExtension = true
+          // Extension bodies are regular code: DEFINEs and IF_DEFINED guards
+          // inside them are resolved by preprocessSource, functions they
+          // declare can be called later, and top-level lines run in place.
+          require(!inExtension) { "Line $lineNumber: nested EXTENSION" }
+          inExtension = true
           blockStart = lineNumber
           continue
         }
-        "END_EXTENSION" -> throw IllegalArgumentException("Line $lineNumber: END_EXTENSION without EXTENSION")
+        "END_EXTENSION" -> {
+          require(inExtension) { "Line $lineNumber: END_EXTENSION without EXTENSION" }
+          inExtension = false
+          continue
+        }
       }
 
       val expanded = expandDefines(raw.trimStart())
@@ -260,13 +415,36 @@ class DuckyScriptParser {
         continue
       }
 
-      val parts = line.split(Pattern.compile("\\s+"))
+      val parseLine = if (
+        line.startsWith("IF(", ignoreCase = true) || line.startsWith("WHILE(", ignoreCase = true)
+      ) {
+        line.replaceFirst(Regex("^(IF|WHILE)\\(", RegexOption.IGNORE_CASE), "$1 (")
+      } else {
+        line
+      }
+      val parts = parseLine.split(Pattern.compile("\\s+"))
       if (parts.isEmpty()) continue
       val cmdRaw = parts[0].uppercase(Locale.US)
       val cmd = cmdRaw.replace("_", "")
 
+      val embeddedType = embeddedStringType(cmdRaw)
+      if (embeddedType != null) {
+        val text = expanded.drop(parts[0].length + 1)
+        if (text.isBlank()) {
+          stringBlockType = embeddedType
+          blockStart = lineNumber
+        } else {
+          commands.add(DuckyCommand(embeddedType, listOf(stripTrailingStringCloser(text)), lineNumber))
+        }
+        continue
+      }
+
       when (cmd) {
         "REM" -> continue
+        // Compiler and IDE markers are metadata. Payload Studio emits them,
+        // so accept them as no-ops instead of failing the whole payload.
+        "STAGE", "ENDSTAGE", "PREPROCESSORDISABLED", "INJECTPAYLOADLINENUMBER",
+        "DEBUGGERBREAKPOINT", "INJECTBREAKPOINTLINENUMBER", "VERSION" -> continue
         "REMBLOCK" -> {
           inRemBlock = true
           blockStart = lineNumber
@@ -306,32 +484,35 @@ class DuckyScriptParser {
           require(parts.size == 1) { "Line $lineNumber: STOP_PAYLOAD takes no arguments" }
           commands.add(DuckyCommand(CommandType.STOP_PAYLOAD, emptyList(), lineNumber))
         }
-        "LEDOFF", "LEDR", "LEDG" -> {
+        "LEDOFF", "LEDR", "LEDG", "LEDRED", "LEDGREEN" -> {
           val type = when (cmd) {
-            "LEDR" -> CommandType.LED_R
-            "LEDG" -> CommandType.LED_G
+            "LEDR", "LEDRED" -> CommandType.LED_R
+            "LEDG", "LEDGREEN" -> CommandType.LED_G
             else -> CommandType.LED_OFF
           }
           require(parts.size == 1) { "Line $lineNumber: ${type.name} takes no arguments" }
           commands.add(DuckyCommand(type, emptyList(), lineNumber))
         }
 
-        "STRING", "STRINGLN" -> {
-          val type = if (cmd == "STRING") CommandType.STRING else CommandType.STRINGLN
-          val text = expanded.drop(parts[0].length + 1)
-          if (text.isBlank()) {
-            stringBlockType = type
-            blockStart = lineNumber
-          } else {
-            commands.add(DuckyCommand(type, listOf(text), lineNumber))
-          }
-        }
-
         "STRINGDELAY" -> {
           val delayMs = parts.getOrNull(1)?.toIntOrNull() ?: 0
           val text = expanded.drop(parts[0].length).trimStart()
             .drop(parts.getOrNull(1).orEmpty().length + 1)
-          commands.add(DuckyCommand(CommandType.STRING_DELAY, listOf(delayMs.toString(), text), lineNumber))
+          if (text.isEmpty()) {
+            // Bare STRING_DELAY sets the one-shot per-character delay for the
+            // next STRING/STRINGLN. With inline text it types immediately.
+            commands.add(DuckyCommand(CommandType.STRING_DELAY, listOf(delayMs.toString()), lineNumber))
+          } else {
+            commands.add(DuckyCommand(CommandType.STRING_DELAY, listOf(delayMs.toString(), text), lineNumber))
+          }
+        }
+
+        "DEFAULTSTRINGDELAY" -> {
+          val expression = line.drop(parts[0].length).trim()
+          if (expression.isEmpty()) {
+            variableSyntaxError(lineNumber, "DEFAULT_STRING_DELAY requires a time expression")
+          }
+          commands.add(DuckyCommand(CommandType.DEFAULT_STRING_DELAY, listOf(expression), lineNumber))
         }
 
         "DELAY" -> {
@@ -357,12 +538,155 @@ class DuckyScriptParser {
 
         "KEYDOWN" -> {
           val key = parts.drop(1).joinToString(" ")
-          commands.add(DuckyCommand(CommandType.KEYDOWN, listOf(key), lineNumber))
+          if (cmdRaw == "KEY_DOWN" && isNumericOperand(key)) {
+            commands.add(DuckyCommand(CommandType.RAW_KEY_DOWN, listOf(key), lineNumber))
+          } else {
+            commands.add(DuckyCommand(CommandType.KEYDOWN, listOf(key), lineNumber))
+          }
         }
 
         "KEYUP" -> {
           val key = parts.drop(1).joinToString(" ")
-          commands.add(DuckyCommand(CommandType.KEYUP, listOf(key), lineNumber))
+          if (cmdRaw == "KEY_UP" && isNumericOperand(key)) {
+            commands.add(DuckyCommand(CommandType.RAW_KEY_UP, listOf(key), lineNumber))
+          } else {
+            commands.add(DuckyCommand(CommandType.KEYUP, listOf(key), lineNumber))
+          }
+        }
+
+        "KEYCODE", "INJECT" -> {
+          val expression = line.drop(parts[0].length).trim()
+          require(expression.isNotEmpty()) { "Line $lineNumber: ${cmdRaw} requires a key code" }
+          commands.add(DuckyCommand(CommandType.KEYCODE, listOf(expression), lineNumber))
+        }
+
+        "MODDOWN", "MODUP" -> {
+          val expression = line.drop(parts[0].length).trim()
+          require(expression.isNotEmpty()) { "Line $lineNumber: ${cmdRaw} requires a modifier value" }
+          val type = if (cmd == "MODDOWN") CommandType.RAW_MOD_DOWN else CommandType.RAW_MOD_UP
+          commands.add(DuckyCommand(type, listOf(expression), lineNumber))
+        }
+
+        "MODKEYDOWN", "MODKEYUP" -> {
+          val args = parts.drop(1)
+          require(args.size == 2) { "Line $lineNumber: ${cmdRaw} requires a modifier and a usage" }
+          val type = if (cmd == "MODKEYDOWN") CommandType.RAW_MOD_KEY_DOWN else CommandType.RAW_MOD_KEY_UP
+          commands.add(DuckyCommand(type, args, lineNumber))
+        }
+
+        "MEDIA" -> {
+          val name = parts.getOrNull(1)?.uppercase(Locale.US)
+          require(name != null) { "Line $lineNumber: MEDIA requires a key name" }
+          commands.add(DuckyCommand(CommandType.MEDIA_KEY, listOf(name), lineNumber))
+        }
+
+        "LEFTCLICK" -> commands.add(DuckyCommand(CommandType.MOUSE_CLICK, listOf("LEFT", "1"), lineNumber))
+        "RIGHTCLICK" -> commands.add(DuckyCommand(CommandType.MOUSE_CLICK, listOf("RIGHT", "1"), lineNumber))
+        "MIDDLECLICK", "WHEELCLICK" ->
+          commands.add(DuckyCommand(CommandType.MOUSE_CLICK, listOf("MIDDLE", "1"), lineNumber))
+
+        "MOUSEMOVE" -> {
+          val dx = parts.getOrNull(1)?.toIntOrNull()
+          val dy = parts.getOrNull(2)?.toIntOrNull()
+          require(dx != null && dy != null) { "Line $lineNumber: MOUSE_MOVE requires x and y" }
+          commands.add(DuckyCommand(CommandType.MOUSE_MOVE, listOf(dx.toString(), dy.toString(), "1"), lineNumber))
+        }
+
+        "MOUSESCROLL" -> {
+          val delta = parts.getOrNull(1)?.toIntOrNull()
+          require(delta != null) { "Line $lineNumber: MOUSE_SCROLL requires a delta" }
+          val direction = if (delta < 0) "DOWN" else "UP"
+          commands.add(
+            DuckyCommand(
+              CommandType.MOUSE_SCROLL,
+              listOf(direction, kotlin.math.abs(delta).toString()),
+              lineNumber,
+            ),
+          )
+        }
+
+        "GLOBE", "SYSRQ" -> {
+          val key = line.drop(parts[0].length).trim()
+          require(key.isNotEmpty()) { "Line $lineNumber: ${cmdRaw} requires a key" }
+          val type = if (cmd == "GLOBE") CommandType.GLOBE else CommandType.SYSRQ
+          commands.add(DuckyCommand(type, listOf(key), lineNumber))
+        }
+
+        "ALTCHAR" -> {
+          val digits = line.drop(parts[0].length).trim()
+          require(digits.isNotEmpty() && digits.all { it in '0'..'9' }) {
+            "Line $lineNumber: ALTCHAR requires decimal digits"
+          }
+          commands.add(DuckyCommand(CommandType.ALTCHAR, listOf(digits), lineNumber))
+        }
+
+        "ALTSTRING", "ALTCODE" -> {
+          val text = expanded.drop(parts[0].length + 1)
+          require(text.isNotEmpty()) { "Line $lineNumber: ${cmdRaw} requires text" }
+          commands.add(DuckyCommand(CommandType.ALTSTRING, listOf(text), lineNumber))
+        }
+
+        "DUCKYLANG" -> {
+          val code = parts.getOrNull(1)
+          require(code != null) { "Line $lineNumber: DUCKY_LANG requires a layout code" }
+          commands.add(DuckyCommand(CommandType.DUCKY_LANG, listOf(code), lineNumber))
+        }
+
+        "EXFIL" -> {
+          val expression = line.drop(parts[0].length).trim()
+          require(expression.isNotEmpty()) { "Line $lineNumber: EXFIL requires a value" }
+          commands.add(DuckyCommand(CommandType.EXFIL, listOf(expression), lineNumber))
+        }
+
+        "EXFILDELAY" -> {
+          val expression = line.drop(parts[0].length).trim().ifEmpty { "0" }
+          commands.add(DuckyCommand(CommandType.EXFIL_DELAY, listOf(expression), lineNumber))
+        }
+
+        "ID", "BTID", "BLEID" -> {
+          // Identity is applied by the armed USB gadget profile before the
+          // script runs; the in-script line is a DuckyScript no-op.
+          commands.add(DuckyCommand(CommandType.IDENTITY, parts.drop(1), lineNumber))
+        }
+
+        "SAVEATTACKMODE" -> commands.add(DuckyCommand(CommandType.SAVE_ATTACKMODE, emptyList(), lineNumber))
+        "RESTOREATTACKMODE" -> commands.add(DuckyCommand(CommandType.RESTORE_ATTACKMODE, emptyList(), lineNumber))
+        "SAVEHOSTKEYBOARDLOCKSTATE" ->
+          commands.add(DuckyCommand(CommandType.SAVE_LOCK_STATE, emptyList(), lineNumber))
+        "RESTOREHOSTKEYBOARDLOCKSTATE" ->
+          commands.add(DuckyCommand(CommandType.RESTORE_LOCK_STATE, emptyList(), lineNumber))
+
+        "WAITFORCAPSON", "WAITFORCAPSOFF", "WAITFORCAPSCHANGE",
+        "WAITFORNUMON", "WAITFORNUMOFF", "WAITFORNUMCHANGE",
+        "WAITFORSCROLLON", "WAITFORSCROLLOFF", "WAITFORSCROLLCHANGE" -> {
+          commands.add(
+            DuckyCommand(
+              CommandType.WAIT_FOR_LOCK_STATE,
+              listOf(cmd.removePrefix("WAITFOR")),
+              lineNumber,
+            ),
+          )
+        }
+
+        "HIDEPAYLOAD" -> commands.add(DuckyCommand(CommandType.HIDE_PAYLOAD, emptyList(), lineNumber))
+        "RESTOREPAYLOAD" -> commands.add(DuckyCommand(CommandType.RESTORE_PAYLOAD, emptyList(), lineNumber))
+        "RESTARTPAYLOAD" -> commands.add(DuckyCommand(CommandType.RESTART_PAYLOAD, emptyList(), lineNumber))
+        "RESET" -> commands.add(DuckyCommand(CommandType.RESET_INPUT, emptyList(), lineNumber))
+
+        "WAITFORSTORAGEACTIVITY" ->
+          commands.add(DuckyCommand(CommandType.STORAGE_WAIT, listOf("activity"), lineNumber))
+
+        "WAITFORSTORAGEINACTIVITY" ->
+          commands.add(DuckyCommand(CommandType.STORAGE_WAIT, listOf("inactivity"), lineNumber))
+
+        "ENABLESYSTEMLEDS", "DISABLESYSTEMLEDS" -> {
+          commands.add(
+            DuckyCommand(
+              CommandType.SYSTEM_LEDS,
+              listOf(if (cmd == "ENABLESYSTEMLEDS") "1" else "0"),
+              lineNumber,
+            ),
+          )
         }
 
         "INJECTMOD" -> {
@@ -443,7 +767,7 @@ class DuckyScriptParser {
           commands.add(DuckyCommand(CommandType.WHILE, listOf(condition), lineNumber))
         }
 
-        "ENDWHILE" -> commands.add(DuckyCommand(CommandType.END_WHILE, emptyList(), lineNumber))
+        "ENDWHILE", "ENDWHILE()" -> commands.add(DuckyCommand(CommandType.END_WHILE, emptyList(), lineNumber))
 
         "IF" -> {
           val condition = parseCondition(parts, keywordWords = 1, suffix = "THEN", lineNumber = lineNumber)
@@ -459,7 +783,15 @@ class DuckyScriptParser {
           }
         }
 
-        "ENDIF" -> commands.add(DuckyCommand(CommandType.END_IF, emptyList(), lineNumber))
+        "ELSEIF" -> {
+          // One-word ELSE_IF is documented and common; the two-word ELSE IF is
+          // handled by the ELSE branch above.
+          val condition = parseCondition(parts, keywordWords = 1, suffix = "THEN", lineNumber = lineNumber)
+          commands.add(DuckyCommand(CommandType.ELSE_IF, listOf(condition), lineNumber))
+        }
+
+        "ENDIF", "ENDIF()" -> commands.add(DuckyCommand(CommandType.END_IF, emptyList(), lineNumber))
+        "}" -> commands.add(DuckyCommand(CommandType.END_IF, emptyList(), lineNumber))
 
         "FUNCTION" -> {
           val (funcName, funcArgs) = extractFunctionSignature(line)
@@ -488,7 +820,11 @@ class DuckyScriptParser {
           commands.add(DuckyCommand(CommandType.VAR, listOf(varName, expr ?: "0"), lineNumber))
         }
 
-        "ATTACKMODE" -> commands.add(DuckyCommand(CommandType.ATTACKMODE, parts.drop(1), lineNumber))
+        "ATTACKMODE" -> {
+          val args = parts.drop(1)
+          parseAttackModeSpec(args, lineNumber)
+          commands.add(DuckyCommand(CommandType.ATTACKMODE, args, lineNumber))
+        }
 
         "REPEAT" -> {
           val count = parts.getOrNull(1)?.toIntOrNull()
@@ -532,7 +868,25 @@ class DuckyScriptParser {
           commands.add(DuckyCommand(CommandType.RANDOM_CHAR, listOf(count.toString()), lineNumber))
         }
 
+        "CALL", "CALLFUNCTION" -> {
+          val rest = line.drop(parts[0].length).trim()
+          require(rest.isNotEmpty()) { "Line $lineNumber: CALL requires a function" }
+          val call = functionCallRegex.matchEntire(rest)
+          if (call != null) {
+            val name = call.groupValues[1]
+            val args = call.groupValues[2].split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            commands.add(DuckyCommand(CommandType.CALL_FUNCTION, listOf(name, *args.toTypedArray()), lineNumber))
+          } else {
+            val name = rest.takeWhile { !it.isWhitespace() }
+            require(name.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
+              "Line $lineNumber: CALL requires a function name"
+            }
+            commands.add(DuckyCommand(CommandType.CALL_FUNCTION, listOf(name), lineNumber))
+          }
+        }
+
         in modifierCommands -> {
+          require(isLegacyKeyCombo(line)) { "Line $lineNumber: invalid key combination '$line'" }
           val upperLine = line.uppercase(Locale.US)
           commands.add(DuckyCommand(CommandType.MODIFIER_COMBO, listOf(upperLine), lineNumber))
         }
@@ -620,22 +974,330 @@ class DuckyScriptParser {
               val args = rawArgs.split(",").map { it.trim() }.filter { it.isNotEmpty() }
               commands.add(DuckyCommand(CommandType.CALL_FUNCTION, listOf(name, *args.toTypedArray()), lineNumber))
             }
+          } else if (isLegacyKeyCombo(line)) {
+            commands.add(DuckyCommand(CommandType.MODIFIER_COMBO, listOf(line.uppercase(Locale.US)), lineNumber))
           } else {
-            commands.add(DuckyCommand(CommandType.UNKNOWN, listOf(line), lineNumber))
+            // Never turn an unsupported command into keystrokes. Before this
+            // change a line such as "STAGE 1" fell through to the combo path
+            // and typed "1"; an explicit error is the safe DS1/DS3 behavior.
+            throw IllegalArgumentException("Line $lineNumber: unsupported command '${parts[0]}'")
           }
         }
       }
     }
 
     val missingEnd = when {
-      inOsExtension -> "END_EXTENSION"
+      inExtension -> "END_EXTENSION"
       inRemBlock -> "END_REM"
       else -> stringBlockType?.let { "END_${it.name}" }
     }
     require(missingEnd == null) { "Line $blockStart: missing $missingEnd" }
+    validateControlFlow(commands)
     validateButtonBlocks(commands)
     validateExpressions(commands)
     return commands
+  }
+
+  /**
+   * DuckyScript 3.0 compile-time layer.
+   *
+   * The guards physically include or exclude source lines before parsing, so
+   * excluded text can contain commands this engine does not implement. The
+   * inline `REPEAT <n> <command>` form copies the command text `n` times.
+   * Both passes are block-aware: directives inside REM, REM_BLOCK and STRING
+   * blocks are literal content, while EXTENSION bodies are preprocessed like
+   * any other payload code so their DEFINEs and guards work. Excluded lines
+   * keep their original line numbers (they are blanked, not removed).
+   */
+  private fun preprocessSource(lines: List<String>): List<Pair<Int, String>> {
+    return expandInlineRepeats(applyDefinedGuards(lines))
+  }
+
+  private fun applyDefinedGuards(lines: List<String>): List<String> {
+    class GuardFrame(val line: Int, val condition: Boolean, var elseSeen: Boolean = false)
+
+    val output = ArrayList<String>(lines.size)
+    val frames = ArrayDeque<GuardFrame>()
+    val guardDefines = HashMap<String, String>()
+    var inRemBlock = false
+    var stringBlockEnd: String? = null
+
+    fun included(): Boolean = frames.all { if (it.elseSeen) !it.condition else it.condition }
+
+    fun keywordOf(line: String): String =
+      line.trim().takeWhile { !it.isWhitespace() }.uppercase(Locale.US)
+
+    fun restAfterKeyword(line: String): String {
+      val trimmed = line.trim()
+      return trimmed.dropWhile { !it.isWhitespace() }.trim()
+    }
+
+    for ((index, raw) in lines.withIndex()) {
+      val lineNumber = index + 1
+      val trimmed = raw.trim()
+      val keyword = keywordOf(raw)
+
+      if (stringBlockEnd != null) {
+        if (trimmed.equals("END_STRING", ignoreCase = true) ||
+          trimmed.equals("END_STRINGLN", ignoreCase = true)
+        ) {
+          stringBlockEnd = null
+        }
+        output.add(if (included()) raw else "")
+        continue
+      }
+      if (inRemBlock) {
+        if (trimmed.equals("END_REM", ignoreCase = true)) inRemBlock = false
+        output.add(if (included()) raw else "")
+        continue
+      }
+      if (keyword == "REM") {
+        output.add(if (included()) raw else "")
+        continue
+      }
+      if (keyword == "REM_BLOCK") {
+        inRemBlock = true
+        output.add(if (included()) raw else "")
+        continue
+      }
+      val blockType = embeddedStringType(keyword)
+      if (blockType != null && restAfterKeyword(raw).isEmpty()) {
+        stringBlockEnd = "END_${blockType.name}"
+        output.add(if (included()) raw else "")
+        continue
+      }
+
+      when (keyword.replace("_", "")) {
+        "IFDEFINEDTRUE", "IFNOTDEFINEDTRUE" -> {
+          require(frames.size < MAX_DEFINED_GUARDS) {
+            "Line $lineNumber: too many nested IF_DEFINED blocks"
+          }
+          val label = restAfterKeyword(raw).trim().removePrefix("#").uppercase(Locale.US)
+          val value = if (label.isEmpty()) null else guardDefines[label]
+          var condition = isTruthyDefine(value)
+          if (keyword.replace("_", "") == "IFNOTDEFINEDTRUE") condition = !condition
+          frames.addLast(GuardFrame(lineNumber, condition))
+          output.add("")
+        }
+
+        "ELSEDEFINED" -> {
+          val top = frames.lastOrNull()
+            ?: throw IllegalArgumentException("Line $lineNumber: ELSE_DEFINED without IF_DEFINED_TRUE")
+          top.elseSeen = !top.elseSeen
+          output.add("")
+        }
+
+        "ENDIFDEFINED" -> {
+          require(frames.isNotEmpty()) {
+            "Line $lineNumber: END_IF_DEFINED without IF_DEFINED_TRUE"
+          }
+          frames.removeLast()
+          output.add("")
+        }
+
+        "DEFINE" -> {
+          if (!included()) {
+            output.add("")
+          } else {
+            defineDeclaration.matchEntire(raw.trimStart())?.let { declaration ->
+              val label = declaration.groupValues[1].removePrefix("#").uppercase(Locale.US)
+              guardDefines[label] = declaration.groupValues[2]
+            }
+            output.add(raw)
+          }
+        }
+
+        else -> output.add(if (included()) raw else "")
+      }
+    }
+
+    val unclosed = frames.lastOrNull()
+    if (unclosed != null) {
+      throw IllegalArgumentException("Line ${unclosed.line}: missing END_IF_DEFINED")
+    }
+    return output
+  }
+
+  private fun isTruthyDefine(value: String?): Boolean {
+    if (value == null) return false
+    val v = value.trim()
+    if (v.equals("TRUE", ignoreCase = true)) return true
+    if (v.equals("FALSE", ignoreCase = true)) return false
+    val numeric = when {
+      v.startsWith("0x", ignoreCase = true) -> v.substring(2).toLongOrNull(16)
+      v.startsWith("-0x", ignoreCase = true) -> v.substring(3).toLongOrNull(16)?.let { -it }
+      else -> v.toLongOrNull()
+    }
+    return numeric != null && numeric != 0L
+  }
+
+  private fun expandInlineRepeats(lines: List<String>): List<Pair<Int, String>> {
+    var current = lines.mapIndexed { index, text -> (index + 1) to text }
+    var remaining = MAX_SCRIPT_REPEATS
+    var passes = 0
+    while (true) {
+      var changed = false
+      val next = ArrayList<Pair<Int, String>>(current.size)
+      var inRemBlock = false
+      var stringBlockEnd: String? = null
+      for ((lineNumber, raw) in current) {
+        val trimmed = raw.trim()
+        val keyword = trimmed.takeWhile { !it.isWhitespace() }.uppercase(Locale.US)
+        if (stringBlockEnd != null) {
+          if (trimmed.equals("END_STRING", ignoreCase = true) ||
+            trimmed.equals("END_STRINGLN", ignoreCase = true)
+          ) {
+            stringBlockEnd = null
+          }
+          next.add(lineNumber to raw)
+          continue
+        }
+        if (inRemBlock) {
+          if (trimmed.equals("END_REM", ignoreCase = true)) inRemBlock = false
+          next.add(lineNumber to raw)
+          continue
+        }
+        if (keyword == "REM") {
+          next.add(lineNumber to raw)
+          continue
+        }
+        if (keyword == "REM_BLOCK") {
+          inRemBlock = true
+          next.add(lineNumber to raw)
+          continue
+        }
+        val rest = trimmed.dropWhile { !it.isWhitespace() }.trimStart()
+        val blockType = embeddedStringType(keyword)
+        if (blockType != null && rest.isEmpty()) {
+          stringBlockEnd = "END_${blockType.name}"
+          next.add(lineNumber to raw)
+          continue
+        }
+        if (keyword.replace("_", "") == "REPEAT") {
+          val countToken = rest.takeWhile { !it.isWhitespace() }
+          val commandText = rest.drop(countToken.length).trimStart()
+          val count = parseRepeatCountLiteral(countToken)
+          if (count != null && commandText.isNotEmpty()) {
+            require(count in 1..MAX_SCRIPT_REPEATS) {
+              "Line $lineNumber: REPEAT requires a count from 1 to $MAX_SCRIPT_REPEATS"
+            }
+            require(count <= remaining) {
+              "Line $lineNumber: REPEAT exceeds the script limit of $MAX_SCRIPT_REPEATS repetitions"
+            }
+            remaining -= count
+            repeat(count) { next.add(lineNumber to commandText) }
+            changed = true
+            continue
+          }
+        }
+        next.add(lineNumber to raw)
+      }
+      if (!changed) return next
+      passes++
+      require(passes <= MAX_REPEAT_EXPANSION_PASSES) {
+        "REPEAT nesting exceeds $MAX_REPEAT_EXPANSION_PASSES expansion passes"
+      }
+      current = next
+    }
+  }
+
+  private fun parseRepeatCountLiteral(token: String): Int? {
+    if (token.isEmpty()) return null
+    return if (token.startsWith("0x", ignoreCase = true)) {
+      token.substring(2).toIntOrNull(16)
+    } else {
+      token.toIntOrNull()
+    }
+  }
+
+  private fun isNumericOperand(value: String): Boolean {
+    val v = value.trim()
+    return v.matches(Regex("0[xX][0-9A-Fa-f]+")) || v.matches(Regex("[0-9]+"))
+  }
+
+  /**
+   * Parse-time validation of IF/WHILE/TRY/FUNCTION/BUTTON_DEF nesting.
+   *
+   * The engine used to silently accept unbalanced blocks: a missing END_IF
+   * dropped the rest of the branch, a missing END_WHILE could hang until the
+   * user cancelled, and stray terminators were ignored. Imported payloads
+   * must fail with a line number instead.
+   */
+  private fun validateControlFlow(commands: List<DuckyCommand>) {
+    data class OpenBlock(val type: CommandType, val line: Int, var elseSeen: Boolean = false)
+    val stack = ArrayDeque<OpenBlock>()
+
+    fun pop(expected: CommandType, line: Int) {
+      val top = stack.lastOrNull()
+      require(top != null && top.type == expected) {
+        "Line $line: unexpected ${expected.name.replace('_', ' ')} terminator"
+      }
+      stack.removeLast()
+    }
+
+    for (command in commands) {
+      when (command.type) {
+        CommandType.IF, CommandType.WHILE, CommandType.TRY,
+        CommandType.FUNCTION, CommandType.BUTTON_DEF ->
+          stack.addLast(OpenBlock(command.type, command.lineNumber))
+
+        CommandType.ELSE_IF, CommandType.ELSE -> {
+          val top = stack.lastOrNull()
+          require(top != null && top.type == CommandType.IF) {
+            "Line ${command.lineNumber}: ${command.type.name.replace('_', ' ')} without IF"
+          }
+          require(!top.elseSeen) {
+            "Line ${command.lineNumber}: ELSE IF or ELSE after ELSE"
+          }
+          if (command.type == CommandType.ELSE) top.elseSeen = true
+        }
+
+        CommandType.CATCH -> {
+          val top = stack.lastOrNull()
+          require(top != null && top.type == CommandType.TRY) {
+            "Line ${command.lineNumber}: CATCH without TRY"
+          }
+        }
+
+        CommandType.END_IF -> pop(CommandType.IF, command.lineNumber)
+        CommandType.END_WHILE -> pop(CommandType.WHILE, command.lineNumber)
+        CommandType.END_TRY -> pop(CommandType.TRY, command.lineNumber)
+        CommandType.END_FUNCTION -> pop(CommandType.FUNCTION, command.lineNumber)
+        CommandType.END_BUTTON -> pop(CommandType.BUTTON_DEF, command.lineNumber)
+
+        else -> Unit
+      }
+    }
+
+    val open = stack.lastOrNull()
+    if (open != null) {
+      val closer = when (open.type) {
+        CommandType.IF -> "END_IF"
+        CommandType.WHILE -> "END_WHILE"
+        CommandType.TRY -> "END_TRY"
+        CommandType.FUNCTION -> "END_FUNCTION"
+        else -> "END_BUTTON"
+      }
+      throw IllegalArgumentException("Line ${open.line}: missing $closer")
+    }
+  }
+
+  /**
+   * A line may be a DuckyScript 1.0/2.0 key combination only if every token is
+   * a modifier or the single target key. Unknown words must never silently
+   * become keystrokes.
+   */
+  private fun isLegacyKeyCombo(line: String): Boolean {
+    val tokens = line.replace('-', ' ').trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    if (tokens.isEmpty()) return false
+    var keys = 0
+    for (token in tokens) {
+      val upper = token.uppercase(Locale.US)
+      if (HidSpec.modifierFor(upper) != null) continue
+      if (HidSpec.keyCodeFor(upper) == null) return false
+      keys++
+    }
+    return keys <= 1
   }
 
   private fun validateButtonBlocks(commands: List<DuckyCommand>) {
@@ -683,9 +1345,23 @@ class DuckyScriptParser {
       .map { it.args.first() }
       .toSet()
     for (command in commands) {
+      if (command.type == CommandType.CALL_FUNCTION) {
+        val name = command.args.firstOrNull() ?: ""
+        if (name !in functionNames) {
+          throw DuckyExpressionSyntaxException("Function '$name' is not declared").also {
+            it.lineNumber = command.lineNumber
+          }
+        }
+      }
       val expressions = when (command.type) {
         CommandType.VAR, CommandType.CALL_FUNCTION -> command.args.drop(1)
         CommandType.DELAY, CommandType.DEFAULTDELAY, CommandType.DEFAULT_DELAY,
+        CommandType.DEFAULT_STRING_DELAY,
+        CommandType.KEYCODE,
+        CommandType.RAW_KEY_DOWN, CommandType.RAW_KEY_UP,
+        CommandType.RAW_MOD_DOWN, CommandType.RAW_MOD_UP,
+        CommandType.RAW_MOD_KEY_DOWN, CommandType.RAW_MOD_KEY_UP,
+        CommandType.EXFIL, CommandType.EXFIL_DELAY,
         CommandType.INJECT_VAR, CommandType.RETURN,
         CommandType.IF, CommandType.ELSE_IF, CommandType.WHILE -> command.args
         else -> continue
@@ -742,7 +1418,11 @@ class DuckyScriptParser {
   }
 
   private fun parseCondition(parts: List<String>, keywordWords: Int, suffix: String, lineNumber: Int): String {
-    val end = if (parts.last().equals(suffix, ignoreCase = true)) parts.lastIndex else parts.size
+    val end = if (parts.last().equals(suffix, ignoreCase = true) || parts.last() == "{") {
+      parts.lastIndex
+    } else {
+      parts.size
+    }
     if (end <= keywordWords) variableSyntaxError(lineNumber, "Expected a condition")
     val condition = stripOuterParensIfWhole(parts.subList(keywordWords, end).joinToString(" "))
     if (condition.isBlank()) variableSyntaxError(lineNumber, "Expected a condition")
@@ -764,6 +1444,18 @@ class DuckyScriptParser {
     }
     if (depth != 0) return t
     return t.substring(1, t.lastIndex).trim()
+  }
+
+  /** Strip the optional single-line block closer: STRING hi END_STRING. */
+  private fun stripTrailingStringCloser(text: String): String {
+    val trimmedEnd = text.trimEnd()
+    for (closer in listOf("END_STRINGLN", "END_STRING")) {
+      if (!trimmedEnd.endsWith(closer, ignoreCase = true)) continue
+      val start = trimmedEnd.length - closer.length
+      if (start > 0 && !trimmedEnd[start - 1].isWhitespace()) continue
+      return trimmedEnd.substring(0, start).trimEnd()
+    }
+    return text
   }
 
   private fun expandDefines(line: String): String {
@@ -820,6 +1512,8 @@ class DuckyScriptExecutor(
 ) {
   private val cancelPollMs = 100L
   private var defaultDelay = 0
+  private var defaultStringDelay = 0
+  private var pendingStringDelay: Int? = null
   private val globalVariables = mutableMapOf<String, Int>()
   private val localScopes = ArrayDeque<MutableMap<String, Int>>()
   private val functions = mutableMapOf<String, FunctionDef>()
@@ -828,9 +1522,20 @@ class DuckyScriptExecutor(
   private var heldModifierMask = 0
 
   private fun activeModifierMask(): Int = injectedModifierMask or heldModifierMask
+
+  private fun consumeStringDelay(): Int {
+    val delay = pendingStringDelay ?: defaultStringDelay
+    pendingStringDelay = null
+    return delay
+  }
   private var heldMouseButtonsMask = 0
   private var callDepth = 0
-  private val internalVariables = DuckyScriptVariables(manager::readScriptUsbVariable, manager::scriptKeyStroke)
+  private val internalVariables = DuckyScriptVariables(
+    manager::readScriptUsbVariable,
+    manager::scriptKeyStroke,
+    setConfigCount = manager::setScriptConfigurationCount,
+    setExfilReflection = manager::setExfilReflectionEnabled,
+  )
   private var scriptButtonRegistered = false
   private var buttonBody: List<DuckyCommand>? = null
   private val evaluator = ExpressionEvaluator(internalVariables::read)
@@ -856,6 +1561,7 @@ class DuckyScriptExecutor(
 
   private class ReturnSignal(val value: Int) : RuntimeException()
   private class CancelSignal : RuntimeException()
+  private class RestartSignal : RuntimeException()
   private class ButtonPromptFailure(message: String) : RuntimeException(message)
 
   private var totalSteps = 0
@@ -866,10 +1572,63 @@ class DuckyScriptExecutor(
   private val timing = TimingController(delayMultiplier) { log.log("ducky", it) }
 
   fun execute(script: String) {
+    manager.setScriptJitter(internalVariables::jitterActive, internalVariables::interKeyDelayMs)
+    try {
+      var restarts = 0
+      while (true) {
+        try {
+          executeOnce(script)
+          return
+        } catch (_: RestartSignal) {
+          restarts++
+          if (restarts > MAX_PAYLOAD_RESTARTS) {
+            log.logError("ducky", "RESTART_PAYLOAD limit reached ($MAX_PAYLOAD_RESTARTS)")
+            throw IllegalStateException("RESTART_PAYLOAD limit reached")
+          }
+          log.log("ducky", "RESTART_PAYLOAD (restart $restarts)")
+          resetForRestart()
+        }
+      }
+    } finally {
+      manager.setScriptJitter(null, null)
+      manager.setExfilReflectionEnabled(false)
+    }
+  }
+
+  private fun resetForRestart() {
+    globalVariables.clear()
+    globalVariables["$?"] = 0
+    localScopes.clear()
+    functions.clear()
+    heldKeyCodes.clear()
+    heldModifierMask = 0
+    heldMouseButtonsMask = 0
+    injectedModifierMask = 0
+    defaultDelay = 0
+    defaultStringDelay = 0
+    pendingStringDelay = null
+    scriptButtonRegistered = false
+    buttonBody = null
+    callDepth = 0
+    currentLine = null
+    internalVariables.resetForRestart()
+    try {
+      manager.writeKeyboardReport(0, emptyList())
+      manager.sendMouseReport(0, 0, 0, 0)
+    } catch (_: Throwable) {
+      // The session may have been disarmed while restarting; the next
+      // command reports the real HID state.
+    }
+  }
+
+  private fun executeOnce(script: String) {
     if (!globalVariables.containsKey("$?")) globalVariables["$?"] = 0
+    manager.resetScriptConfigurationCount()
     val parser = DuckyScriptParser()
     val commands = parser.parse(script)
     defaultDelay = 0
+    defaultStringDelay = 0
+    pendingStringDelay = null
 
     val processed = preprocessCommands(commands)
     totalSteps = processed.count { isExecutable(it.type) }.coerceAtLeast(1)
@@ -924,6 +1683,8 @@ class DuckyScriptExecutor(
       setVar("$?", e.value)
     } catch (_: StopPayloadSignal) {
       setExitCode(0)
+    } catch (e: RestartSignal) {
+      throw e
     } catch (e: Exception) {
       log.logError("ducky", "Execution failed: ${e.message}")
       val inputReleased = manager.releaseHeldInputBestEffort()
@@ -971,46 +1732,28 @@ class DuckyScriptExecutor(
   }
 
   private fun preprocessCommands(commands: List<DuckyCommand>): List<DuckyCommand> {
-    val result = mutableListOf<DuckyCommand>()
-    var lastAdded: DuckyCommand? = null
+    val stream = mutableListOf<DuckyCommand>()
     var i = 0
     while (i < commands.size) {
       val cmd = commands[i]
-      when (cmd.type) {
-        CommandType.FUNCTION -> {
-          val funcName = cmd.args.firstOrNull() ?: ""
-          val funcArgs = if (cmd.args.size > 1) cmd.args.drop(1) else emptyList()
-          val funcBody = mutableListOf<DuckyCommand>()
+      if (cmd.type == CommandType.FUNCTION) {
+        val funcName = cmd.args.firstOrNull() ?: ""
+        val funcArgs = if (cmd.args.size > 1) cmd.args.drop(1) else emptyList()
+        val funcBody = mutableListOf<DuckyCommand>()
+        i++
+        while (i < commands.size && commands[i].type != CommandType.END_FUNCTION) {
+          funcBody.add(commands[i])
           i++
-          while (i < commands.size && commands[i].type != CommandType.END_FUNCTION) {
-            funcBody.add(commands[i])
-            i++
-          }
-          functions[funcName] = FunctionDef(funcArgs, funcBody)
         }
-
-        CommandType.BUTTON_DEF, CommandType.END_BUTTON -> {
-          result.add(cmd)
-          lastAdded = null
-        }
-
-        CommandType.REPEAT -> {
-          val last = lastAdded
-          if (last != null) {
-            repeat(cmd.args.single().toInt()) {
-              result.add(last)
-            }
-          }
-        }
-
-        else -> {
-          result.add(cmd)
-          lastAdded = cmd
-        }
+        require(i < commands.size) { "Line ${cmd.lineNumber}: missing END_FUNCTION" }
+        functions[funcName] = FunctionDef(funcArgs, expandRepeatCommands(funcBody))
+        i++ // skip END_FUNCTION
+        continue
       }
+      stream.add(cmd)
       i++
     }
-    return result
+    return expandRepeatCommands(stream)
   }
 
   private fun executeRange(commands: List<DuckyCommand>, start: Int, endExclusive: Int) {
@@ -1018,6 +1761,10 @@ class DuckyScriptExecutor(
     while (i < endExclusive) {
       throwIfCancelled()
       runPendingButtonCallback()
+      val parseSpeed = internalVariables.read("\$_PAYLOAD_PARSE_SPEED") ?: 0
+      if (parseSpeed > 0) {
+        sleepMsCancellable(parseSpeed.coerceAtMost(20).toLong(), "Parse speed")
+      }
 
       val cmd = commands[i]
       when (cmd.type) {
@@ -1061,6 +1808,8 @@ class DuckyScriptExecutor(
           } catch (e: ReturnSignal) {
             throw e
           } catch (e: StopPayloadSignal) {
+            throw e
+          } catch (e: RestartSignal) {
             throw e
           } catch (e: Exception) {
             if (catchIndex != null) {
@@ -1222,6 +1971,39 @@ class DuckyScriptExecutor(
     }
   }
 
+  private fun waitForStorageActivity() {
+    if (!manager.isAttackModeStorageActive()) {
+      throw IllegalStateException("WAIT_FOR_STORAGE_ACTIVITY requires ATTACKMODE STORAGE")
+    }
+    val start = manager.storageImageStamp()
+    val observed = waitForPredicateCancellable(600_000L, "Waiting for storage activity") {
+      !manager.isAttackModeStorageActive() || manager.storageImageStamp() != start
+    }
+    if (!observed) log.log("storage", "No storage activity detected before the wait limit")
+  }
+
+  private fun waitForStorageInactivity() {
+    if (!manager.isAttackModeStorageActive()) {
+      log.log("storage", "WAIT_FOR_STORAGE_INACTIVITY returns immediately without STORAGE mode")
+      return
+    }
+    val timeout = internalVariables.storageActivityTimeoutMs().coerceAtLeast(0)
+    var lastStamp = manager.storageImageStamp()
+    var lastChange = android.os.SystemClock.elapsedRealtime()
+    while (true) {
+      throwIfCancelled()
+      runPendingButtonCallback()
+      val now = android.os.SystemClock.elapsedRealtime()
+      val stamp = manager.storageImageStamp()
+      if (stamp != lastStamp) {
+        lastStamp = stamp
+        lastChange = now
+      }
+      if (now - lastChange >= timeout) return
+      Thread.sleep(100)
+    }
+  }
+
   private fun markStep(cmd: DuckyCommand, stepMessage: String?) {
     if (!isExecutable(cmd.type)) return
     completedSteps++
@@ -1258,9 +2040,14 @@ class DuckyScriptExecutor(
       }
       CommandType.STRING_DELAY -> {
         val d = timing.scaleMs(cmd.args.getOrNull(0)?.toIntOrNull() ?: 0, reportClamp = false)
-        val t = cmd.args.getOrNull(1) ?: ""
-        "STRING_DELAY ${d}ms per char (${t.length} chars)"
+        val t = cmd.args.getOrNull(1)
+        if (t == null) {
+          "STRING_DELAY ${d}ms per char (one shot)"
+        } else {
+          "STRING_DELAY ${d}ms per char (${t.length} chars)"
+        }
       }
+      CommandType.DEFAULT_STRING_DELAY -> "DEFAULT_STRING_DELAY ${cmd.args.firstOrNull() ?: "0"}ms per char"
       CommandType.DEFAULTDELAY,
       CommandType.DEFAULT_DELAY -> "DEFAULT_DELAY ${timing.scaleMs(defaultDelay, reportClamp = false)}ms"
       CommandType.MODIFIER_COMBO -> "COMBO ${cmd.args.getOrNull(0) ?: ""}".trim()
@@ -1293,7 +2080,8 @@ class DuckyScriptExecutor(
       CommandType.CATCH,
       CommandType.END_TRY,
       CommandType.DEFAULTDELAY,
-      CommandType.DEFAULT_DELAY -> false
+      CommandType.DEFAULT_DELAY,
+      CommandType.DEFAULT_STRING_DELAY -> false
       else -> true
     }
   }
@@ -1394,6 +2182,18 @@ class DuckyScriptExecutor(
       CommandType.RELEASE,
       CommandType.INJECT_MOD,
       CommandType.INJECT_VAR,
+      CommandType.KEYCODE,
+      CommandType.RAW_KEY_DOWN,
+      CommandType.RAW_KEY_UP,
+      CommandType.RAW_MOD_DOWN,
+      CommandType.RAW_MOD_UP,
+      CommandType.RAW_MOD_KEY_DOWN,
+      CommandType.RAW_MOD_KEY_UP,
+      CommandType.MEDIA_KEY,
+      CommandType.GLOBE,
+      CommandType.SYSRQ,
+      CommandType.ALTCHAR,
+      CommandType.ALTSTRING,
       CommandType.MOUSE_CLICK,
       CommandType.MOUSE_HOLD,
       CommandType.MOUSE_DRAG,
@@ -1550,14 +2350,6 @@ class DuckyScriptExecutor(
     return sb.toString()
   }
 
-  private fun managerUpdateAttackMode(args: List<String>): Boolean {
-    val candidates = listOf("updateAttackMode", "setAttackMode", "attackMode", "setMode")
-    if (tryInvokeAny(candidates, listOf(args))) return true
-    if (tryInvokeAny(candidates, listOf(args.toTypedArray()))) return true
-    if (tryInvokeAny(candidates, listOf(args.joinToString(" ")))) return true
-    return false
-  }
-
   private fun managerSendMediaKey(code: String): Boolean {
     val c = code.uppercase(Locale.US)
     val sent = manager.sendMediaKey(c)
@@ -1568,14 +2360,16 @@ class DuckyScriptExecutor(
   private fun executeCommand(cmd: DuckyCommand): String? {
     when (cmd.type) {
       CommandType.STRING -> {
-        val text = cmd.args.getOrNull(0) ?: ""
-        if (text.isNotEmpty()) manager.typeString(text, 0, activeModifierMask(), extraKeys = heldKeyCodes.toList(), shouldCancel = shouldCancel)
+        val text = expandTextVariables(cmd.args.getOrNull(0) ?: "")
+        val delay = consumeStringDelay()
+        if (text.isNotEmpty()) manager.typeString(text, delay, activeModifierMask(), extraKeys = heldKeyCodes.toList(), shouldCancel = shouldCancel)
         setExitCode(0)
       }
 
       CommandType.STRINGLN -> {
-        val text = cmd.args.getOrNull(0) ?: ""
-        manager.typeString(text, 0, activeModifierMask(), extraKeys = heldKeyCodes.toList(), shouldCancel = shouldCancel)
+        val text = expandTextVariables(cmd.args.getOrNull(0) ?: "")
+        val delay = consumeStringDelay()
+        manager.typeString(text, delay, activeModifierMask(), extraKeys = heldKeyCodes.toList(), shouldCancel = shouldCancel)
         throwIfCancelled()
         sendKeyWithInjectedMods("ENTER")
         setExitCode(0)
@@ -1584,8 +2378,17 @@ class DuckyScriptExecutor(
       CommandType.STRING_DELAY -> {
         val delayMs = cmd.args.getOrNull(0)?.toIntOrNull() ?: 0
         val adjustedDelayMs = timing.scaleMs(delayMs)
-        val text = cmd.args.getOrNull(1) ?: ""
-        manager.typeString(text, adjustedDelayMs, activeModifierMask(), extraKeys = heldKeyCodes.toList(), shouldCancel = shouldCancel)
+        val text = cmd.args.getOrNull(1)?.let(::expandTextVariables)
+        if (text == null) {
+          pendingStringDelay = adjustedDelayMs
+        } else {
+          manager.typeString(text, adjustedDelayMs, activeModifierMask(), extraKeys = heldKeyCodes.toList(), shouldCancel = shouldCancel)
+        }
+        setExitCode(0)
+      }
+
+      CommandType.DEFAULT_STRING_DELAY -> {
+        defaultStringDelay = timing.scaleMs(evaluate(cmd.args.first()))
         setExitCode(0)
       }
 
@@ -1597,6 +2400,23 @@ class DuckyScriptExecutor(
       }
 
       CommandType.DETECT_OS -> {
+        // The reference OS detection extension re-enumerates the gadget before
+        // it reads the host's probe traffic. Do the same so a payload that
+        // calls DETECT_OS() on an already-warm link still gets a fresh
+        // classification instead of a stale or UNKNOWN result. Over Bluetooth
+        // the link must stay up: the classifier fingerprints the GATT client
+        // that is already connected, so ATTACKMODE OFF/HID is not used.
+        if (!manager.isBleTransportActive() &&
+          manager.getStatusSnapshot().hostOsDetectionAvailable
+        ) {
+          try {
+            if (manager.setAttackModeDetached(true)) {
+              sleepMsCancellable(800L, "Re-enumerating USB for OS detection")
+            }
+          } finally {
+            manager.setAttackModeDetached(false)
+          }
+        }
         waitForPredicateCancellable(10_000L, "Detecting host OS") { !manager.isScriptHostOsPending() }
         setExitCode(0)
       }
@@ -1722,6 +2542,213 @@ class DuckyScriptExecutor(
         setExitCode(0)
       }
 
+      CommandType.KEYCODE -> {
+        val packed = evaluate(cmd.args.first()) and 0xFFFF
+        val mods = (packed ushr 8) and 0xFF
+        val usage = packed and 0xFF
+        val held = injectedModifierMask or heldModifierMask
+        if (usage == 0) {
+          manager.writeKeyboardReport(mods or held, heldKeyCodes.toList())
+          manager.writeKeyboardReport(held, heldKeyCodes.toList())
+        } else {
+          manager.writeKeyboardTapWithMods(
+            mods or held,
+            usage,
+            heldModifiers = held,
+            extraKeys = heldKeyCodes.toList(),
+          )
+        }
+        setExitCode(0)
+      }
+
+      CommandType.RAW_KEY_DOWN -> {
+        val usage = evaluate(cmd.args.first()) and 0xFF
+        if (usage != 0) {
+          heldKeyCodes.add(usage)
+          manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        }
+        setExitCode(0)
+      }
+
+      CommandType.RAW_KEY_UP -> {
+        val usage = evaluate(cmd.args.first()) and 0xFF
+        if (usage != 0 && heldKeyCodes.remove(usage)) {
+          manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        }
+        setExitCode(0)
+      }
+
+      CommandType.RAW_MOD_DOWN -> {
+        heldModifierMask = heldModifierMask or (evaluate(cmd.args.first()) and 0xFF)
+        manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        setExitCode(0)
+      }
+
+      CommandType.RAW_MOD_UP -> {
+        heldModifierMask = heldModifierMask and (evaluate(cmd.args.first()) and 0xFF).inv()
+        manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        setExitCode(0)
+      }
+
+      CommandType.RAW_MOD_KEY_DOWN -> {
+        val mods = evaluate(cmd.args.getOrNull(0) ?: "0") and 0xFF
+        val usage = evaluate(cmd.args.getOrNull(1) ?: "0") and 0xFF
+        heldModifierMask = heldModifierMask or mods
+        manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        if (usage != 0) {
+          heldKeyCodes.add(usage)
+          manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        }
+        setExitCode(0)
+      }
+
+      CommandType.RAW_MOD_KEY_UP -> {
+        val mods = evaluate(cmd.args.getOrNull(0) ?: "0") and 0xFF
+        val usage = evaluate(cmd.args.getOrNull(1) ?: "0") and 0xFF
+        if (usage != 0) heldKeyCodes.remove(usage)
+        manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        heldModifierMask = heldModifierMask and mods.inv()
+        manager.writeKeyboardReport(activeModifierMask(), heldKeyCodes.toList())
+        setExitCode(0)
+      }
+
+      CommandType.MEDIA_KEY -> {
+        managerSendMediaKey(cmd.args.firstOrNull() ?: "")
+        setExitCode(0)
+      }
+
+      CommandType.GLOBE -> {
+        val key = cmd.args.joinToString(" ").trim()
+        manager.writeConsumerReport(GLOBE_CONSUMER_USAGE)
+        try {
+          executeModifierCombo(key)
+        } finally {
+          manager.writeConsumerReport(0)
+        }
+        setExitCode(0)
+      }
+
+      CommandType.SYSRQ -> {
+        val key = cmd.args.joinToString(" ").trim().uppercase(Locale.US)
+        val keyCode = HidSpec.keyCodeFor(key)
+        val held = injectedModifierMask or heldModifierMask
+        val printScreen = HidSpec.keyCodeFor("PRINTSCREEN") ?: 0x46
+        if (keyCode == null) {
+          log.logError("ducky", "SYSRQ unknown key '$key'")
+        } else {
+          manager.writeKeyboardReport(HidSpec.MOD_LEFT_ALT or held, heldKeyCodes.toList())
+          manager.writeKeyboardReport(HidSpec.MOD_LEFT_ALT or held, (heldKeyCodes + printScreen).toList())
+          manager.writeKeyboardReport(
+            HidSpec.MOD_LEFT_ALT or held,
+            (heldKeyCodes + printScreen + keyCode).toList(),
+          )
+        }
+        // SYSRQ releases every hold, including the virtual PrintScreen.
+        heldKeyCodes.clear()
+        heldModifierMask = 0
+        heldMouseButtonsMask = 0
+        manager.writeKeyboardReport(injectedModifierMask, emptyList())
+        manager.sendMouseReport(0, 0, 0, 0)
+        setExitCode(0)
+      }
+
+      CommandType.ALTCHAR -> {
+        ensureNumLock()
+        altChar(cmd.args.firstOrNull().orEmpty())
+        setExitCode(0)
+      }
+
+      CommandType.ALTSTRING -> {
+        ensureNumLock()
+        altString(expandTextVariables(cmd.args.firstOrNull().orEmpty()))
+        setExitCode(0)
+      }
+
+      CommandType.DUCKY_LANG -> {
+        val code = cmd.args.firstOrNull().orEmpty()
+        val layout = duckyLanguageLayout(code)
+        manager.setKeyboardLayout(layout)
+        log.log("ducky", "DUCKY_LANG $code -> ${KeyboardLayout.getLayoutName(layout)}")
+        setExitCode(0)
+      }
+
+      CommandType.EXFIL -> {
+        // No /ext loot file on Android; append to the app-private loot.bin
+        // and surface the value in the run log.
+        val value = clampU16(evaluate(cmd.args.first()))
+        manager.appendExfil(value)
+        setExitCode(0)
+      }
+
+      CommandType.EXFIL_DELAY -> {
+        setExitCode(0)
+      }
+
+      CommandType.IDENTITY -> {
+        log.log("ducky", "Identity line ${cmd.args.joinToString(" ")} (applied by gadget profile)")
+        setExitCode(0)
+      }
+
+      CommandType.SAVE_ATTACKMODE -> {
+        if (!manager.saveAttackMode()) {
+          log.log("attackmode", "SAVE_ATTACKMODE could not read the current USB state")
+        }
+        setExitCode(0)
+      }
+
+      CommandType.RESTORE_ATTACKMODE -> {
+        if (!manager.restoreAttackMode()) {
+          log.log("attackmode", "RESTORE_ATTACKMODE has no saved USB state to apply")
+        }
+        setExitCode(0)
+      }
+
+      CommandType.STORAGE_WAIT -> {
+        if (cmd.args.firstOrNull() == "inactivity") {
+          waitForStorageInactivity()
+        } else {
+          waitForStorageActivity()
+        }
+        setExitCode(0)
+      }
+
+      CommandType.SAVE_LOCK_STATE -> {
+        manager.saveHostLockState()
+        setExitCode(0)
+      }
+
+      CommandType.RESTORE_LOCK_STATE -> {
+        manager.restoreHostLockState()
+        setExitCode(0)
+      }
+
+      CommandType.WAIT_FOR_LOCK_STATE -> {
+        waitForLockState(cmd.args.firstOrNull().orEmpty())
+        setExitCode(0)
+      }
+
+      CommandType.HIDE_PAYLOAD, CommandType.RESTORE_PAYLOAD -> {
+        log.log("ducky", "${cmd.type.name} is app-managed and has no USB storage effect")
+        setExitCode(0)
+      }
+
+      CommandType.RESTART_PAYLOAD -> throw RestartSignal()
+
+      CommandType.RESET_INPUT -> {
+        heldKeyCodes.clear()
+        heldModifierMask = 0
+        heldMouseButtonsMask = 0
+        injectedModifierMask = 0
+        manager.writeKeyboardReport(0, emptyList())
+        manager.sendMouseReport(0, 0, 0, 0)
+        setExitCode(0)
+      }
+
+      CommandType.SYSTEM_LEDS -> {
+        setVar(DuckyScriptVariables.SYSTEM_LEDS_ENABLED, (cmd.args.firstOrNull() ?: "0").toIntOrNull() ?: 0)
+        setExitCode(0)
+      }
+
       CommandType.MODIFIER_COMBO -> {
         val line = cmd.args.firstOrNull() ?: ""
         executeModifierCombo(line)
@@ -1785,7 +2812,31 @@ class DuckyScriptExecutor(
       }
 
       CommandType.ATTACKMODE -> {
-        managerUpdateAttackMode(cmd.args)
+        val spec = parseAttackModeSpec(cmd.args, cmd.lineNumber)
+        if (manager.isBleTransportActive()) {
+          if (!manager.applyBleAttackMode(spec)) {
+            throw IllegalStateException("ATTACKMODE failed")
+          }
+        } else if (spec.wantOff) {
+          if (!manager.setAttackModeDetached(true)) {
+            throw IllegalStateException("ATTACKMODE OFF failed")
+          }
+        } else {
+          val baseline = manager.attackModeBaselineIdentity()
+            ?: throw IllegalStateException("ATTACKMODE: the prepared USB identity is unavailable")
+          val identity = resolveAttackModeIdentity(
+            spec = spec,
+            baseline = baseline,
+            lineNumber = cmd.lineNumber,
+            readVariable = { name -> readUserVariable(name) ?: internalVariables.read(name) },
+          )
+          if (!manager.applyAttackModeIdentity(identity, spec.wantStorage)) {
+            throw IllegalStateException("ATTACKMODE failed")
+          }
+          if (spec.unsupportedComposite && !spec.wantHid) {
+            log.log("attackmode", "Composite ATTACKMODE mode is unavailable; keeping HID")
+          }
+        }
         setExitCode(0)
       }
 
@@ -1925,10 +2976,7 @@ class DuckyScriptExecutor(
 
   private fun callFunction(name: String, argsPassed: List<String>): Int {
     val def = functions[name]
-    if (def == null) {
-      setExitCode(0)
-      return 0
-    }
+      ?: throw IllegalStateException("Function '$name' is not declared")
     callDepth++
     if (callDepth > 64) {
       callDepth--
@@ -1998,6 +3046,9 @@ class DuckyScriptExecutor(
     return globalVariables[name]
   }
 
+  private fun expandTextVariables(text: String): String =
+    substituteTextVariables(text) { name -> readUserVariable(name) ?: internalVariables.read(name) }
+
   private fun parseModifierMask(tokens: List<String>): Int {
     var mask = 0
     for (raw in tokens) {
@@ -2028,6 +3079,76 @@ class DuckyScriptExecutor(
     )
   }
 
+  /**
+   * ALT+numpad decimal input. The reference implementation first checks the
+   * host NumLock LED; until the HID OUT reader lands, this assumes NumLock is
+   * on, which it is on most desktop hosts.
+   */
+  private fun altChar(digits: String) {
+    if (digits.isEmpty()) return
+    val held = injectedModifierMask or heldModifierMask
+    val alt = HidSpec.MOD_LEFT_ALT
+    manager.writeKeyboardReport(alt or held, heldKeyCodes.toList())
+    for (digit in digits) {
+      val keyCode = HidSpec.keyCodeFor("NUMPAD$digit") ?: continue
+      manager.writeKeyboardTapWithMods(
+        alt or held,
+        keyCode,
+        heldModifiers = alt or held,
+        extraKeys = heldKeyCodes.toList(),
+      )
+    }
+    manager.writeKeyboardReport(held, heldKeyCodes.toList())
+  }
+
+  private fun altString(text: String) {
+    for (ch in text) {
+      val value = ch.code
+      if (value < 0x20 || value > 0x7E) continue
+      altChar(value.toString())
+    }
+  }
+
+  /**
+   * ALT+numpad codes only produce digits when NumLock is on. The host LED
+   * report tells us the current state; without a reply we leave it alone
+   * rather than risk toggling NumLock off.
+   */
+  private fun ensureNumLock() {
+    val bits = manager.scriptLockBits(force = true) ?: return
+    if (bits and 0x01 != 0) return
+    val numLock = HidSpec.keyCodeFor("NUMLOCK") ?: 0x53
+    sendKeyWithInjectedMods(numLock)
+    sleepMsCancellable(50, "NumLock settle")
+  }
+
+  private fun waitForLockState(target: String) {
+    val bit = when {
+      target.startsWith("CAPS") -> 0x02
+      target.startsWith("NUM") -> 0x01
+      target.startsWith("SCROLL") -> 0x04
+      else -> throw IllegalArgumentException("WAIT_FOR unsupported lock target: $target")
+    }
+    val wantOn = target.endsWith("ON")
+    val wantOff = target.endsWith("OFF")
+    val wantChange = target.endsWith("CHANGE")
+    require(wantOn || wantOff || wantChange) {
+      "WAIT_FOR unsupported lock target: $target"
+    }
+    val initial = manager.scriptLockBits(force = true)
+    while (true) {
+      throwIfCancelled()
+      val bits = manager.scriptLockBits(force = true)
+      if (bits != null) {
+        val on = bits and bit != 0
+        if (wantOn && on) return
+        if (wantOff && !on) return
+        if (wantChange && initial != null && on != (initial and bit != 0)) return
+      }
+      sleepMsCancellable(50, "Waiting for $target")
+    }
+  }
+
   private fun executeModifierCombo(line: String) {
     // Normalize hyphen-separated combos like "CTRL-ALT-T" to space-separated tokens
     val normalized = line.replace('-', ' ')
@@ -2044,7 +3165,16 @@ class DuckyScriptExecutor(
       if (mod != null) modifierMask = modifierMask or mod else targetKey = upper
     }
 
-    if (targetKey == null) return
+    if (targetKey == null) {
+      if (modifierMask != 0) {
+        // A standalone modifier (e.g. "SHIFT" or "GUI") is a tap of the
+        // modifier itself, not a no-op.
+        val held = injectedModifierMask or heldModifierMask
+        manager.writeKeyboardReport(modifierMask or held, heldKeyCodes.toList())
+        manager.writeKeyboardReport(held, heldKeyCodes.toList())
+      }
+      return
+    }
     val keyCode = HidSpec.keyCodeFor(targetKey) ?: return
     val finalMask = modifierMask or injectedModifierMask or heldModifierMask
     manager.writeKeyboardTapWithMods(
@@ -2058,14 +3188,25 @@ class DuckyScriptExecutor(
   private fun applyHoldRelease(keySpec: String, isHold: Boolean) {
     val tokens = keySpec.split(Regex("[\\s+]+")).filter { it.isNotBlank() }
     if (tokens.isEmpty()) return
+    var keyboardTouched = false
     for (token in tokens) {
       val upper = token.uppercase(Locale.US)
+      val mouseButton = mouseButtonAlias(upper)
+      if (mouseButton != 0) {
+        val before = heldMouseButtonsMask
+        heldMouseButtonsMask =
+          if (isHold) heldMouseButtonsMask or mouseButton else heldMouseButtonsMask and mouseButton.inv()
+        if (heldMouseButtonsMask != before) sendMouseReport(heldMouseButtonsMask, 0, 0, 0)
+        continue
+      }
       val mod = HidSpec.modifierFor(upper)
       if (mod != null) {
         heldModifierMask = if (isHold) heldModifierMask or mod else heldModifierMask and mod.inv()
+        keyboardTouched = true
         continue
       }
       val code = HidSpec.keyCodeFor(upper) ?: continue
+      keyboardTouched = true
       if (isHold) {
         if (heldKeyCodes.contains(code)) continue
         if (heldKeyCodes.size < KEYBOARD_KEY_SLOTS) {
@@ -2083,8 +3224,19 @@ class DuckyScriptExecutor(
         heldKeyCodes.remove(code)
       }
     }
-    val mask = injectedModifierMask or heldModifierMask
-    manager.writeKeyboardReport(mask, heldKeyCodes.toList())
+    if (keyboardTouched) {
+      val mask = injectedModifierMask or heldModifierMask
+      manager.writeKeyboardReport(mask, heldKeyCodes.toList())
+    }
+  }
+
+  private fun mouseButtonAlias(name: String): Int {
+    return when (name) {
+      "LEFTCLICK", "LEFT_CLICK" -> 0x01
+      "RIGHTCLICK", "RIGHT_CLICK" -> 0x02
+      "MIDDLECLICK", "MIDDLE_CLICK", "WHEELCLICK", "WHEEL_CLICK" -> 0x04
+      else -> 0
+    }
   }
 
   private fun mouseButtonMask(button: String): Int {
@@ -2133,7 +3285,7 @@ class DuckyScriptExecutor(
   }
 
   private fun mouseScroll(direction: String, count: Int) {
-    val times = count.coerceAtLeast(1)
+    val times = count.coerceAtLeast(0)
     val wheel = if (direction.equals("DOWN", ignoreCase = true)) -1 else 1
     repeat(times) { sendMouseReport(heldMouseButtonsMask, 0, 0, wheel) }
   }
@@ -2141,44 +3293,6 @@ class DuckyScriptExecutor(
   private fun sendMouseReport(buttons: Int, dx: Int, dy: Int, wheel: Int) {
     throwIfCancelled()
     manager.sendMouseReport(buttons, dx, dy, wheel)
-  }
-
-  private fun tryInvokeAny(names: List<String>, args: List<Any>): Boolean {
-    for (n in names) if (tryInvokeByName(n, args)) return true
-    return false
-  }
-
-  private fun tryInvokeByName(methodName: String, args: List<Any>): Boolean {
-    val methods = manager.javaClass.methods.filter { it.name == methodName && it.parameterTypes.size == args.size }
-    for (m in methods) {
-      val converted = convertArgs(m.parameterTypes, args) ?: continue
-      return try { m.isAccessible = true; m.invoke(manager, *converted.toTypedArray()); true } catch (_: Throwable) { false }
-    }
-    val methodsCi = manager.javaClass.methods.filter { it.name.equals(methodName, ignoreCase = true) && it.parameterTypes.size == args.size }
-    for (m in methodsCi) {
-      val converted = convertArgs(m.parameterTypes, args) ?: continue
-      return try { m.isAccessible = true; m.invoke(manager, *converted.toTypedArray()); true } catch (_: Throwable) { false }
-    }
-    return false
-  }
-
-  private fun convertArgs(paramTypes: Array<Class<*>>, args: List<Any>): List<Any?>? {
-    val out = ArrayList<Any?>(args.size)
-    for (i in args.indices) {
-      val p = paramTypes[i]
-      val a = args[i]
-      val v = when {
-        p == Int::class.javaPrimitiveType || p == Int::class.java -> (a as? Int) ?: (a.toString().toIntOrNull() ?: return null)
-        p == Long::class.javaPrimitiveType || p == Long::class.java -> ((a as? Int)?.toLong()) ?: (a.toString().toLongOrNull() ?: return null)
-        p == Short::class.javaPrimitiveType || p == Short::class.java -> ((a as? Int)?.toShort()) ?: (a.toString().toShortOrNull() ?: return null)
-        p == Byte::class.javaPrimitiveType || p == Byte::class.java -> ((a as? Int)?.toByte()) ?: (a.toString().toByteOrNull() ?: return null)
-        p == Boolean::class.javaPrimitiveType || p == Boolean::class.java -> (a as? Boolean) ?: a.toString().equals("true", ignoreCase = true)
-        p == String::class.java -> a.toString()
-        else -> if (p.isInstance(a)) a else return null
-      }
-      out.add(v)
-    }
-    return out
   }
 }
 
@@ -2190,6 +3304,8 @@ internal class DuckyScriptEstimator(
   onDelayClamp: (String) -> Unit = {},
 ) {
   private var defaultDelay = 0
+  private var defaultStringDelay = 0
+  private var pendingStringDelay: Int? = null
   private val globalVariables = mutableMapOf<String, Int>()
   private val localScopes = ArrayDeque<MutableMap<String, Int>>()
   private val functions = mutableMapOf<String, FunctionDef>()
@@ -2209,11 +3325,19 @@ internal class DuckyScriptEstimator(
     remainingWork -= count
   }
 
+  private fun consumeStringDelay(): Int {
+    val delay = pendingStringDelay ?: defaultStringDelay
+    pendingStringDelay = null
+    return delay
+  }
+
   fun estimate(script: String): Long {
     if (!globalVariables.containsKey("$?")) globalVariables["$?"] = 0
     val parser = DuckyScriptParser()
     val commands = parser.parse(script)
     defaultDelay = 0
+    defaultStringDelay = 0
+    pendingStringDelay = null
     elapsedMs = 0
     remainingWork = 20_000
 
@@ -2233,55 +3357,41 @@ internal class DuckyScriptEstimator(
   }
 
   private fun preprocessCommands(commands: List<DuckyCommand>): List<DuckyCommand> {
-    val result = mutableListOf<DuckyCommand>()
-    var lastAdded: DuckyCommand? = null
+    val stream = mutableListOf<DuckyCommand>()
     var i = 0
     while (i < commands.size) {
       chargeWork()
       val cmd = commands[i]
-      when (cmd.type) {
-        CommandType.FUNCTION -> {
-          val funcName = cmd.args.firstOrNull() ?: ""
-          val funcArgs = if (cmd.args.size > 1) cmd.args.drop(1) else emptyList()
-          val funcBody = mutableListOf<DuckyCommand>()
+      if (cmd.type == CommandType.FUNCTION) {
+        val funcName = cmd.args.firstOrNull() ?: ""
+        val funcArgs = if (cmd.args.size > 1) cmd.args.drop(1) else emptyList()
+        val funcBody = mutableListOf<DuckyCommand>()
+        i++
+        while (i < commands.size && commands[i].type != CommandType.END_FUNCTION) {
+          funcBody.add(commands[i])
           i++
-          while (i < commands.size && commands[i].type != CommandType.END_FUNCTION) {
-            funcBody.add(commands[i])
-            i++
-          }
-          functions[funcName] = FunctionDef(funcArgs, funcBody)
         }
-
-        CommandType.BUTTON_DEF, CommandType.END_BUTTON -> {
-          result.add(cmd)
-          lastAdded = null
-        }
-
-        CommandType.REPEAT -> {
-          val last = lastAdded
-          if (last != null) {
-            val count = cmd.args.single().toInt()
-            chargeWork(count)
-            repeat(count) {
-              result.add(last)
-            }
-          }
-        }
-
-        else -> {
-          result.add(cmd)
-          lastAdded = cmd
-        }
+        require(i < commands.size) { "Line ${cmd.lineNumber}: missing END_FUNCTION" }
+        functions[funcName] = FunctionDef(funcArgs, expandRepeatCommands(funcBody))
+        i++ // skip END_FUNCTION
+        continue
       }
+      stream.add(cmd)
       i++
     }
-    return result
+    val expanded = expandRepeatCommands(stream)
+    // Preserve the estimator's old REPEAT work accounting: count the copies
+    // the expansion added, not the original commands.
+    chargeWork((expanded.size - stream.size).coerceAtLeast(0))
+    return expanded
   }
 
   private fun executeRange(commands: List<DuckyCommand>, start: Int, endExclusive: Int) {
     var i = start
     while (i < endExclusive) {
       chargeWork()
+      val parseSpeed = internalVariables.read("\$_PAYLOAD_PARSE_SPEED") ?: 0
+      if (parseSpeed > 0) elapsedMs += parseSpeed.coerceAtMost(20)
       val cmd = commands[i]
       currentLine = cmd.lineNumber
       when (cmd.type) {
@@ -2464,14 +3574,14 @@ internal class DuckyScriptEstimator(
   private fun executeCommand(cmd: DuckyCommand) {
     when (cmd.type) {
       CommandType.STRING -> {
-        val text = cmd.args.getOrNull(0) ?: ""
-        elapsedMs += estimateTextDuration(text, 0)
+        val text = expandTextVariables(cmd.args.getOrNull(0) ?: "")
+        elapsedMs += estimateTextDuration(text, consumeStringDelay())
         setExitCode(0)
       }
 
       CommandType.STRINGLN -> {
-        val text = cmd.args.getOrNull(0) ?: ""
-        elapsedMs += estimateTextDuration(text, 0)
+        val text = expandTextVariables(cmd.args.getOrNull(0) ?: "")
+        elapsedMs += estimateTextDuration(text, consumeStringDelay())
         elapsedMs += estimateKeyTapDuration()
         setExitCode(0)
       }
@@ -2479,8 +3589,17 @@ internal class DuckyScriptEstimator(
       CommandType.STRING_DELAY -> {
         val delayMs = cmd.args.getOrNull(0)?.toIntOrNull() ?: 0
         val adjustedDelayMs = timing.scaleMs(delayMs)
-        val text = cmd.args.getOrNull(1) ?: ""
-        elapsedMs += estimateTextDuration(text, adjustedDelayMs)
+        val text = cmd.args.getOrNull(1)?.let(::expandTextVariables)
+        if (text == null) {
+          pendingStringDelay = adjustedDelayMs
+        } else {
+          elapsedMs += estimateTextDuration(text, adjustedDelayMs)
+        }
+        setExitCode(0)
+      }
+
+      CommandType.DEFAULT_STRING_DELAY -> {
+        defaultStringDelay = timing.scaleMs(evaluate(cmd.args.first()))
         setExitCode(0)
       }
 
@@ -2528,6 +3647,38 @@ internal class DuckyScriptEstimator(
       CommandType.INJECT_VAR -> {
         decodeDuckyKeyStroke(evaluate(cmd.args.first()))
         elapsedMs += estimateKeyTapDuration()
+        setExitCode(0)
+      }
+
+      CommandType.KEYCODE,
+      CommandType.RAW_KEY_DOWN,
+      CommandType.RAW_KEY_UP,
+      CommandType.RAW_MOD_KEY_DOWN,
+      CommandType.RAW_MOD_KEY_UP,
+      CommandType.MEDIA_KEY -> {
+        elapsedMs += estimateKeyTapDuration()
+        setExitCode(0)
+      }
+
+      CommandType.RAW_MOD_DOWN,
+      CommandType.RAW_MOD_UP -> {
+        setExitCode(0)
+      }
+
+      CommandType.GLOBE,
+      CommandType.SYSRQ -> {
+        elapsedMs += estimateKeyTapDuration()
+        setExitCode(0)
+      }
+
+      CommandType.ALTCHAR -> {
+        elapsedMs += estimateKeyTapDuration() * (cmd.args.firstOrNull()?.length ?: 0)
+        setExitCode(0)
+      }
+
+      CommandType.ALTSTRING -> {
+        val printable = (cmd.args.firstOrNull() ?: "").count { it.code in 0x20..0x7E }
+        elapsedMs += estimateKeyTapDuration() * printable
         setExitCode(0)
       }
 
@@ -2691,10 +3842,7 @@ internal class DuckyScriptEstimator(
 
   private fun callFunction(name: String, argsPassed: List<String>): Int {
     val def = functions[name]
-    if (def == null) {
-      setExitCode(0)
-      return 0
-    }
+      ?: throw IllegalStateException("Function '$name' is not declared")
     callDepth++
     if (callDepth > 64) {
       callDepth--
@@ -2729,12 +3877,14 @@ internal class DuckyScriptEstimator(
     val parts = normalized.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
     if (parts.isEmpty()) return false
     var targetKey: String? = null
+    var modifierCount = 0
     for (part in parts) {
       val upper = part.uppercase(Locale.US)
       val mod = HidSpec.modifierFor(upper)
-      if (mod == null) targetKey = upper
+      if (mod == null) targetKey = upper else modifierCount++
     }
-    if (targetKey == null) return false
+    // A standalone modifier is a key tap; modifiers plus a key are a combo.
+    if (targetKey == null) return modifierCount > 0
     return HidSpec.keyCodeFor(targetKey) != null
   }
 
@@ -2765,6 +3915,9 @@ internal class DuckyScriptEstimator(
     }
     return globalVariables[name]
   }
+
+  private fun expandTextVariables(text: String): String =
+    substituteTextVariables(text) { name -> readUserVariable(name) ?: internalVariables.read(name) }
 
   private fun clampU16(v: Int): Int = v.coerceIn(0, 65535)
 

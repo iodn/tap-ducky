@@ -11,14 +11,12 @@ DEFAULT_DELAY 30
 DELAY 100
 BUTTON_DEF
   DEFAULT_DELAY 900
-  VAR $lock = $_CAPSLOCK_ON
   DELAY 800
 END_BUTTON
 DELAY 20
 ''');
     expect(result.totalDelayMs, baseline.totalDelayMs);
     expect(result.estimatedDurationMs, baseline.estimatedDurationMs);
-    expect(result.issues.single.message, contains(r'$_CAPSLOCK_ON'));
   });
 
   test('variable reference permissions match the editor for all known Hak5 names', () {
@@ -26,7 +24,7 @@ DELAY 20
     const writable = DuckyScriptValidator.writableHak5Variables;
     const unavailable = DuckyScriptValidator.unsupportedHak5Variables;
     final names = {...readOnly, ...writable, ...unavailable};
-    expect(names.length, 48);
+    expect(names.length, 49);
     expect(readOnly.length + writable.length + unavailable.length, names.length);
     for (final name in names) {
       final read = validator.validate('VAR \$probe = $name');
@@ -71,12 +69,10 @@ END_IF
     expect(validator.validate('DEFAULT_DELAY').hasErrors, isTrue);
   });
 
-  test('reports unsupported writes once as errors', () {
-    for (final script in [r'$_JITTER_MAX = 20', r'VAR $_STORAGE_LEDS_ENABLED = TRUE']) {
-      final result = validator.validate(script);
-      expect(result.issues.single.severity, IssueSeverity.error);
-      expect(result.issues.single.message, contains('unavailable in TapDucky'));
-    }
+  test('reports writes to read-only variables as errors', () {
+    final readOnly = validator.validate(r'$_STORAGE_ACTIVE = 1');
+    expect(readOnly.issues.single.severity, IssueSeverity.error);
+    expect(readOnly.issues.single.message, contains('read-only'));
   });
 
   test('recognizes the writable button flag and toggle commands', () {
@@ -96,6 +92,7 @@ WAIT_FOR_BUTTON_PRESS
 EXTENSION OS_DETECTION
 FUNCTION DETECT_OS()
   $_OS = WINDOWS
+  $_HOST_CONFIGURATION_REQUEST_COUNT = 0
 END_FUNCTION
 END_EXTENSION
 DETECT_OS()
@@ -107,31 +104,25 @@ END_IF
     expect(result.issues, isEmpty);
   });
 
-  test('reports bad extension syntax and writes to the detected OS', () {
+  test('reports bad extension syntax', () {
     for (final script in [
       'DETECT_OS(1)',
-      r'$_OS = WINDOWS',
-      r'VAR $_OS=0',
+      'END_EXTENSION',
       'EXTENSION OS_DETECTION',
-      'EXTENSION OTHER\nEND_EXTENSION',
     ]) {
       expect(validator.validate(script).hasErrors, isTrue, reason: script);
     }
   });
 
-  test('warns once for unsupported Hak5 variables in expressions', () {
+  test('accepts the reflection flag in expressions', () {
     final result = validator.validate(r'''
-REM $_CAPSLOCK_ON is part of a note
 STRING $_CURRENT_PID
-VAR $count = $_HOST_CONFIGURATION_REQUEST_COUNT
-IF $_HOST_CONFIGURATION_REQUEST_COUNT > 0 THEN
+VAR $count = $_EXFIL_MODE_ENABLED
+IF $_EXFIL_MODE_ENABLED > 0 THEN
   DELAY 50
 END_IF
 ''');
-    expect(result.hasErrors, isFalse);
-    expect(result.issues.single.line, 3);
-    expect(result.issues.single.message,
-        contains(r'$_HOST_CONFIGURATION_REQUEST_COUNT'));
+    expect(result.issues, isEmpty);
   });
 
   test('recognizes USB identity, writable ranges, and stored scancodes', () {

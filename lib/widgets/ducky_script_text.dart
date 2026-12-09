@@ -48,7 +48,12 @@ List<_Token> _tokenize(String source) {
     if (i > 0) tokens.add(('\n', null));
     final line = lines[i];
     final trimmed = line.trim();
-    if (end != null && trimmed.toUpperCase() != end) {
+    final upper = trimmed.toUpperCase();
+    final stringCloser = end == 'END_STRING' || end == 'END_STRINGLN';
+    final closesBlock = end != null &&
+        (upper == end ||
+            (stringCloser && (upper == 'END_STRING' || upper == 'END_STRINGLN')));
+    if (end != null && !closesBlock) {
       if (end == 'END_REM') {
         tokens.add((line, _Kind.comment));
       } else {
@@ -88,8 +93,9 @@ List<_Token> _tokenize(String source) {
     if (command == 'REM_BLOCK') {
       end = 'END_REM';
       tokens.add((rest, _Kind.comment));
-    } else if (command == 'STRING' || command == 'STRINGLN') {
-      if (rest.trim().isEmpty) end = 'END_$command';
+    } else if (DuckyScriptValidator.stringContainerFor(command) != null) {
+      final container = DuckyScriptValidator.stringContainerFor(command)!;
+      if (rest.trim().isEmpty) end = 'END_$container';
       tokens.addAll(
         _segments(
           rest,

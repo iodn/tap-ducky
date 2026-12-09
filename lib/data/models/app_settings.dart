@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'host_os.dart';
@@ -23,6 +25,10 @@ class AppSettings {
     required this.typingSpeedSemanticsVersion,
     required this.dialShortcuts,
     required this.manualHostOs,
+    this.bleAdvertisedName = defaultBleAdvertisedName,
+    this.notificationTriggerEnabled = false,
+    this.notificationTriggerUsbCode = defaultNotificationTriggerUsbCode,
+    this.notificationTriggerBleCode = defaultNotificationTriggerBleCode,
   });
 
   final ThemeMode themeMode;
@@ -42,6 +48,40 @@ class AppSettings {
   final int typingSpeedSemanticsVersion;
   final List<DialShortcutBinding> dialShortcuts;
   final HostOs? manualHostOs;
+  final String bleAdvertisedName;
+  final bool notificationTriggerEnabled;
+  final String notificationTriggerUsbCode;
+  final String notificationTriggerBleCode;
+
+  static const String defaultBleAdvertisedName = 'TapDucky';
+  static const String defaultNotificationTriggerUsbCode = 'TDEU';
+  static const String defaultNotificationTriggerBleCode = 'TDEB';
+
+  /// A trigger code is a single token so a notification can be matched as
+  /// "<code> <payload name>". Empty input restores the fallback.
+  static String normalizeNotificationTriggerCode(String raw, String fallback) {
+    final token = raw.trim().split(RegExp(r'\s+')).first;
+    if (token.isEmpty) return fallback;
+    return token.length <= 24 ? token : token.substring(0, 24);
+  }
+
+  /// Trim, collapse whitespace, and cap the name by UTF-8 bytes so it fits
+  /// the BLE scan response. Empty input restores the default.
+  static String normalizeBleAdvertisedName(String raw) {
+    final collapsed = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (collapsed.isEmpty) return defaultBleAdvertisedName;
+    final out = StringBuffer();
+    var bytes = 0;
+    for (final rune in collapsed.runes) {
+      final char = String.fromCharCode(rune);
+      final size = utf8.encode(char).length;
+      if (bytes + size > 24) break;
+      out.write(char);
+      bytes += size;
+    }
+    final normalized = out.toString();
+    return normalized.isEmpty ? defaultBleAdvertisedName : normalized;
+  }
 
   AppSettings copyWith({
     ThemeMode? themeMode,
@@ -61,11 +101,16 @@ class AppSettings {
     int? typingSpeedSemanticsVersion,
     List<DialShortcutBinding>? dialShortcuts,
     Object? manualHostOs = _manualHostOsUnchanged,
+    String? bleAdvertisedName,
+    bool? notificationTriggerEnabled,
+    String? notificationTriggerUsbCode,
+    String? notificationTriggerBleCode,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
       enableLogging: enableLogging ?? this.enableLogging,
-      simulateRootAvailable: simulateRootAvailable ?? this.simulateRootAvailable,
+      simulateRootAvailable:
+          simulateRootAvailable ?? this.simulateRootAvailable,
       simulateHidSupported: simulateHidSupported ?? this.simulateHidSupported,
       delayMultiplier: delayMultiplier ?? this.delayMultiplier,
       randomizeTiming: randomizeTiming ?? this.randomizeTiming,
@@ -77,86 +122,102 @@ class AppSettings {
       unicodeFallbackMode: unicodeFallbackMode ?? this.unicodeFallbackMode,
       riskyFastMode: riskyFastMode ?? this.riskyFastMode,
       typingSpeedFactor: typingSpeedFactor ?? this.typingSpeedFactor,
-      typingSpeedSemanticsVersion: typingSpeedSemanticsVersion ?? this.typingSpeedSemanticsVersion,
+      typingSpeedSemanticsVersion:
+          typingSpeedSemanticsVersion ?? this.typingSpeedSemanticsVersion,
       dialShortcuts: dialShortcuts ?? this.dialShortcuts,
       manualHostOs: identical(manualHostOs, _manualHostOsUnchanged)
           ? this.manualHostOs
           : manualHostOs as HostOs?,
+      bleAdvertisedName: bleAdvertisedName ?? this.bleAdvertisedName,
+      notificationTriggerEnabled:
+          notificationTriggerEnabled ?? this.notificationTriggerEnabled,
+      notificationTriggerUsbCode:
+          notificationTriggerUsbCode ?? this.notificationTriggerUsbCode,
+      notificationTriggerBleCode:
+          notificationTriggerBleCode ?? this.notificationTriggerBleCode,
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'themeMode': themeMode.name,
-        'enableLogging': enableLogging,
-        'simulateRootAvailable': simulateRootAvailable,
-        'simulateHidSupported': simulateHidSupported,
-        'delayMultiplier': delayMultiplier,
-        'randomizeTiming': randomizeTiming,
-        'keepScreenOn': keepScreenOn,
-        'hiddenExecution': hiddenExecution,
-        'showPowerUserHints': showPowerUserHints,
-        'lastProfileType': lastProfileType,
-        'hidGraceWindowMs': hidGraceWindowMs,
-        'unicodeFallbackMode': unicodeFallbackMode,
-        'riskyFastMode': riskyFastMode,
-        'typingSpeedFactor': typingSpeedFactor,
-        'typingSpeedSemanticsVersion': typingSpeedSemanticsVersion,
-        'dialShortcuts': dialShortcuts.map((e) => e.toJson()).toList(),
-        'manualHostOs': manualHostOs?.name,
-      };
+    'themeMode': themeMode.name,
+    'enableLogging': enableLogging,
+    'simulateRootAvailable': simulateRootAvailable,
+    'simulateHidSupported': simulateHidSupported,
+    'delayMultiplier': delayMultiplier,
+    'randomizeTiming': randomizeTiming,
+    'keepScreenOn': keepScreenOn,
+    'hiddenExecution': hiddenExecution,
+    'showPowerUserHints': showPowerUserHints,
+    'lastProfileType': lastProfileType,
+    'hidGraceWindowMs': hidGraceWindowMs,
+    'unicodeFallbackMode': unicodeFallbackMode,
+    'riskyFastMode': riskyFastMode,
+    'typingSpeedFactor': typingSpeedFactor,
+    'typingSpeedSemanticsVersion': typingSpeedSemanticsVersion,
+    'dialShortcuts': dialShortcuts.map((e) => e.toJson()).toList(),
+    'manualHostOs': manualHostOs?.name,
+    'bleAdvertisedName': bleAdvertisedName,
+    'notificationTriggerEnabled': notificationTriggerEnabled,
+    'notificationTriggerUsbCode': notificationTriggerUsbCode,
+    'notificationTriggerBleCode': notificationTriggerBleCode,
+  };
 
   static AppSettings defaults() => const AppSettings(
-        themeMode: ThemeMode.system,
-        enableLogging: true,
-        simulateRootAvailable: true,
-        simulateHidSupported: true,
-        delayMultiplier: 1.0,
-        randomizeTiming: true,
-        keepScreenOn: false,
-        hiddenExecution: true,
-        showPowerUserHints: true,
-        lastProfileType: 'composite',
-        hidGraceWindowMs: 1500,
-        unicodeFallbackMode: 'warn',
-        riskyFastMode: false,
-        typingSpeedFactor: 1.0,
-        typingSpeedSemanticsVersion: 2,
-        dialShortcuts: const <DialShortcutBinding>[
-          DialShortcutBinding(
-            code: '38250',
-            enabled: false,
-            mode: 'last',
-            payloadId: null,
-            script: null,
-            name: null,
-          ),
-          DialShortcutBinding(
-            code: '38251',
-            enabled: false,
-            mode: 'last',
-            payloadId: null,
-            script: null,
-            name: null,
-          ),
-          DialShortcutBinding(
-            code: '38252',
-            enabled: false,
-            mode: 'last',
-            payloadId: null,
-            script: null,
-            name: null,
-          ),
-          DialShortcutBinding(
-            code: '38253',
-            enabled: false,
-            mode: 'last',
-            payloadId: null,
-            script: null,
-            name: null,
-          ),
-        ],
-        manualHostOs: null,
-      );
+    themeMode: ThemeMode.system,
+    enableLogging: true,
+    simulateRootAvailable: true,
+    simulateHidSupported: true,
+    delayMultiplier: 1.0,
+    randomizeTiming: true,
+    keepScreenOn: false,
+    hiddenExecution: true,
+    showPowerUserHints: true,
+    lastProfileType: 'composite',
+    hidGraceWindowMs: 1500,
+    unicodeFallbackMode: 'warn',
+    riskyFastMode: false,
+    typingSpeedFactor: 1.0,
+    typingSpeedSemanticsVersion: 2,
+    dialShortcuts: const <DialShortcutBinding>[
+      DialShortcutBinding(
+        code: '38250',
+        enabled: false,
+        mode: 'last',
+        payloadId: null,
+        script: null,
+        name: null,
+      ),
+      DialShortcutBinding(
+        code: '38251',
+        enabled: false,
+        mode: 'last',
+        payloadId: null,
+        script: null,
+        name: null,
+      ),
+      DialShortcutBinding(
+        code: '38252',
+        enabled: false,
+        mode: 'last',
+        payloadId: null,
+        script: null,
+        name: null,
+      ),
+      DialShortcutBinding(
+        code: '38253',
+        enabled: false,
+        mode: 'last',
+        payloadId: null,
+        script: null,
+        name: null,
+      ),
+    ],
+    manualHostOs: null,
+    bleAdvertisedName: defaultBleAdvertisedName,
+    notificationTriggerEnabled: false,
+    notificationTriggerUsbCode: defaultNotificationTriggerUsbCode,
+    notificationTriggerBleCode: defaultNotificationTriggerBleCode,
+  );
 
   static AppSettings fromJson(Map<String, dynamic> json) {
     final theme = (json['themeMode'] ?? 'system').toString();
@@ -176,13 +237,20 @@ class AppSettings {
     }
     final shortcutsRaw = json['dialShortcuts'];
     final parsedShortcuts = shortcutsRaw is List
-        ? shortcutsRaw.whereType<Map>().map((e) => DialShortcutBinding.fromJson(e.cast<String, dynamic>())).toList()
+        ? shortcutsRaw
+              .whereType<Map>()
+              .map(
+                (e) => DialShortcutBinding.fromJson(e.cast<String, dynamic>()),
+              )
+              .toList()
         : <DialShortcutBinding>[];
 
     final legacyEnabled = (json['dialShortcutEnabled'] ?? false) == true;
     final legacyMode = (json['dialShortcutMode'] ?? 'last').toString();
     final legacyPayloadIdRaw = (json['dialShortcutPayloadId'] ?? '').toString();
-    final legacyPayloadId = legacyPayloadIdRaw.isEmpty ? null : legacyPayloadIdRaw;
+    final legacyPayloadId = legacyPayloadIdRaw.isEmpty
+        ? null
+        : legacyPayloadIdRaw;
 
     final manualHostOsRaw = json['manualHostOs']?.toString();
     final manualHostOs = HostOs.fromName(manualHostOsRaw);
@@ -209,18 +277,28 @@ class AppSettings {
           ];
 
     return AppSettings(
-      themeMode: ThemeMode.values.firstWhere((e) => e.name == theme, orElse: () => ThemeMode.system),
+      themeMode: ThemeMode.values.firstWhere(
+        (e) => e.name == theme,
+        orElse: () => ThemeMode.system,
+      ),
       enableLogging: (json['enableLogging'] ?? true) == true,
       simulateRootAvailable: (json['simulateRootAvailable'] ?? true) == true,
       simulateHidSupported: (json['simulateHidSupported'] ?? true) == true,
-      delayMultiplier: (json['delayMultiplier'] is num) ? (json['delayMultiplier'] as num).toDouble() : 1.0,
+      delayMultiplier: (json['delayMultiplier'] is num)
+          ? (json['delayMultiplier'] as num).toDouble()
+          : 1.0,
       randomizeTiming: (json['randomizeTiming'] ?? true) == true,
       keepScreenOn: (json['keepScreenOn'] ?? false) == true,
       hiddenExecution: (json['hiddenExecution'] ?? true) == true,
       showPowerUserHints: (json['showPowerUserHints'] ?? true) == true,
       lastProfileType: (json['lastProfileType'] ?? 'composite').toString(),
-      hidGraceWindowMs: (json['hidGraceWindowMs'] is num) ? (json['hidGraceWindowMs'] as num).toInt() : 1500,
-      unicodeFallbackMode: switch (json['unicodeFallbackMode']?.toString().trim().toLowerCase()) {
+      hidGraceWindowMs: (json['hidGraceWindowMs'] is num)
+          ? (json['hidGraceWindowMs'] as num).toInt()
+          : 1500,
+      unicodeFallbackMode: switch (json['unicodeFallbackMode']
+          ?.toString()
+          .trim()
+          .toLowerCase()) {
         'skip' => 'skip',
         'ascii' => 'ascii',
         _ => 'warn',
@@ -230,6 +308,23 @@ class AppSettings {
       typingSpeedSemanticsVersion: typingSemantics,
       dialShortcuts: mergedShortcuts,
       manualHostOs: manualHostOs == HostOs.unknown ? null : manualHostOs,
+      bleAdvertisedName: normalizeBleAdvertisedName(
+        (json['bleAdvertisedName'] ?? defaultBleAdvertisedName).toString(),
+      ),
+      notificationTriggerEnabled:
+          (json['notificationTriggerEnabled'] ?? false) == true,
+      notificationTriggerUsbCode: normalizeNotificationTriggerCode(
+        (json['notificationTriggerUsbCode'] ??
+                defaultNotificationTriggerUsbCode)
+            .toString(),
+        defaultNotificationTriggerUsbCode,
+      ),
+      notificationTriggerBleCode: normalizeNotificationTriggerCode(
+        (json['notificationTriggerBleCode'] ??
+                defaultNotificationTriggerBleCode)
+            .toString(),
+        defaultNotificationTriggerBleCode,
+      ),
     );
   }
 }
@@ -270,13 +365,13 @@ class DialShortcutBinding {
   }
 
   Map<String, dynamic> toJson() => {
-        'code': code,
-        'enabled': enabled,
-        'mode': mode,
-        'payloadId': payloadId,
-        'script': script,
-        'name': name,
-      };
+    'code': code,
+    'enabled': enabled,
+    'mode': mode,
+    'payloadId': payloadId,
+    'script': script,
+    'name': name,
+  };
 
   static DialShortcutBinding fromJson(Map<String, dynamic> json) {
     final code = (json['code'] ?? '').toString();

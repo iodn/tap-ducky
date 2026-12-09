@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../data/models/host_os.dart';
 import '../../data/models/usb_restore_phase.dart';
 import '../../data/services/platform_gadget_service.dart';
 import '../providers.dart';
 import 'advanced_settings_controller.dart';
+import 'storage_loot_controller.dart';
 
 class HidStatus {
   const HidStatus({
@@ -29,6 +31,15 @@ class HidStatus {
     this.inferredHostOs = HostOs.unknown,
     this.hostOsDetectionAvailable = false,
     this.hostOsDetecting = false,
+    this.transport = 'usb',
+    this.bleSupported = false,
+    this.bleEnabled = false,
+    this.blePermissionGranted = false,
+    this.bleAdvertising = false,
+    this.bleConnected = false,
+    this.bleBonded = false,
+    this.bleDeviceName,
+    this.bleError,
   });
 
   final bool isInitializing;
@@ -53,6 +64,20 @@ class HidStatus {
   final HostOs inferredHostOs;
   final bool hostOsDetectionAvailable;
   final bool hostOsDetecting;
+  final String transport;
+  final bool bleSupported;
+  final bool bleEnabled;
+  final bool blePermissionGranted;
+  final bool bleAdvertising;
+  final bool bleConnected;
+  final bool bleBonded;
+  final String? bleDeviceName;
+  final String? bleError;
+
+  bool get isBleActive =>
+      sessionArmed && (transport == 'ble' || activeProfileType == 'ble_hid');
+
+  bool get bleReady => bleConnected && keyboardWriterReady;
 
   bool get isDetectingHostOs =>
       hostOsDetecting ||
@@ -84,6 +109,15 @@ class HidStatus {
     HostOs? inferredHostOs,
     bool? hostOsDetectionAvailable,
     bool? hostOsDetecting,
+    String? transport,
+    bool? bleSupported,
+    bool? bleEnabled,
+    bool? blePermissionGranted,
+    bool? bleAdvertising,
+    bool? bleConnected,
+    bool? bleBonded,
+    String? bleDeviceName,
+    String? bleError,
   }) {
     return HidStatus(
       isInitializing: isInitializing ?? this.isInitializing,
@@ -99,7 +133,8 @@ class HidStatus {
       keyboardWriterReady: keyboardWriterReady ?? this.keyboardWriterReady,
       mouseWriterReady: mouseWriterReady ?? this.mouseWriterReady,
       udcState: udcState ?? this.udcState,
-      hostConfigurationRequestCount: hostConfigurationRequestCount ?? this.hostConfigurationRequestCount,
+      hostConfigurationRequestCount:
+          hostConfigurationRequestCount ?? this.hostConfigurationRequestCount,
       gadgetBound: gadgetBound ?? this.gadgetBound,
       prepared: prepared ?? this.prepared,
       usbRestoring: usbRestoring ?? this.usbRestoring,
@@ -109,6 +144,15 @@ class HidStatus {
       hostOsDetectionAvailable:
           hostOsDetectionAvailable ?? this.hostOsDetectionAvailable,
       hostOsDetecting: hostOsDetecting ?? this.hostOsDetecting,
+      transport: transport ?? this.transport,
+      bleSupported: bleSupported ?? this.bleSupported,
+      bleEnabled: bleEnabled ?? this.bleEnabled,
+      blePermissionGranted: blePermissionGranted ?? this.blePermissionGranted,
+      bleAdvertising: bleAdvertising ?? this.bleAdvertising,
+      bleConnected: bleConnected ?? this.bleConnected,
+      bleBonded: bleBonded ?? this.bleBonded,
+      bleDeviceName: bleDeviceName ?? this.bleDeviceName,
+      bleError: bleError ?? this.bleError,
     );
   }
 
@@ -137,6 +181,15 @@ class HidStatus {
       hostConfigurationRequestCount: gs.hostConfigurationRequestCount,
       gadgetBound: gs.gadgetBound,
       prepared: gs.prepared,
+      transport: gs.transport,
+      bleSupported: gs.bleSupported,
+      bleEnabled: gs.bleEnabled,
+      blePermissionGranted: gs.blePermissionGranted,
+      bleAdvertising: gs.bleAdvertising,
+      bleConnected: gs.bleConnected,
+      bleBonded: gs.bleBonded,
+      bleDeviceName: gs.bleDeviceName,
+      bleError: gs.bleError,
       usbRestoring: gs.state == 'RESTORING',
       usbRestorePhase: UsbRestorePhase.fromStatus(
         gs.usbRestorePhase,
@@ -167,9 +220,8 @@ final hidStatusProvider = StreamProvider<HidStatus>((ref) async* {
   }
 });
 
-final hidStatusControllerProvider = NotifierProvider<HidStatusController, HidStatus>(
-  HidStatusController.new,
-);
+final hidStatusControllerProvider =
+    NotifierProvider<HidStatusController, HidStatus>(HidStatusController.new);
 
 class HidStatusController extends Notifier<HidStatus> {
   ProviderSubscription<AsyncValue<HidStatus>>? _sub;
@@ -180,14 +232,11 @@ class HidStatusController extends Notifier<HidStatus> {
       _sub?.close();
     });
 
-    _sub = ref.listen<AsyncValue<HidStatus>>(
-      hidStatusProvider,
-      (prev, next) {
-        next.whenData((status) {
-          state = status.copyWith(isInitializing: false);
-        });
-      },
-    );
+    _sub = ref.listen<AsyncValue<HidStatus>>(hidStatusProvider, (prev, next) {
+      next.whenData((status) {
+        state = status.copyWith(isInitializing: false);
+      });
+    });
 
     final initial = ref.read(hidStatusProvider);
     return initial.when(
@@ -215,16 +264,21 @@ class HidStatusController extends Notifier<HidStatus> {
     final vid = _parseHexId(advSettings?.defaultVid ?? '0x1D6B', 0x1d6b);
     final pid = _parseHexId(advSettings?.defaultPid ?? '0x0104', 0x0104);
     final preferredUdc = _preferredUdcOrNull(advSettings?.preferredUdc);
+    final manufacturer = _nonEmpty(advSettings?.defaultManufacturer);
+    final product = _nonEmpty(advSettings?.defaultProduct);
 
     final profile = GadgetProfile.keyboard(
       id: 'kbd_${DateTime.now().millisecondsSinceEpoch}',
       name: 'TapDucky Keyboard',
       vendorId: vid,
       productId: pid,
+      manufacturer: manufacturer ?? 'TapDucky',
+      product: product ?? 'TapDucky Keyboard',
       preferredUdc: preferredUdc,
     );
 
     await service.activateProfile(profile);
+    ref.invalidate(storageLootControllerProvider);
   }
 
   Future<void> activateMouse() async {
@@ -233,16 +287,21 @@ class HidStatusController extends Notifier<HidStatus> {
     final vid = _parseHexId(advSettings?.defaultVid ?? '0x1D6B', 0x1d6b);
     final pid = _parseHexId(advSettings?.defaultPid ?? '0x0104', 0x0104);
     final preferredUdc = _preferredUdcOrNull(advSettings?.preferredUdc);
+    final manufacturer = _nonEmpty(advSettings?.defaultManufacturer);
+    final product = _nonEmpty(advSettings?.defaultProduct);
 
     final profile = GadgetProfile.mouse(
       id: 'mouse_${DateTime.now().millisecondsSinceEpoch}',
       name: 'TapDucky Mouse',
       vendorId: vid,
       productId: pid,
+      manufacturer: manufacturer ?? 'TapDucky',
+      product: product ?? 'TapDucky Mouse',
       preferredUdc: preferredUdc,
     );
 
     await service.activateProfile(profile);
+    ref.invalidate(storageLootControllerProvider);
   }
 
   Future<void> activateComposite() async {
@@ -251,21 +310,46 @@ class HidStatusController extends Notifier<HidStatus> {
     final vid = _parseHexId(advSettings?.defaultVid ?? '0x1D6B', 0x1d6b);
     final pid = _parseHexId(advSettings?.defaultPid ?? '0x0104', 0x0104);
     final preferredUdc = _preferredUdcOrNull(advSettings?.preferredUdc);
+    final manufacturer = _nonEmpty(advSettings?.defaultManufacturer);
+    final product = _nonEmpty(advSettings?.defaultProduct);
 
     final profile = GadgetProfile.composite(
       id: 'comp_${DateTime.now().millisecondsSinceEpoch}',
       name: 'TapDucky Composite',
       vendorId: vid,
       productId: pid,
+      manufacturer: manufacturer ?? 'TapDucky',
+      product: product ?? 'TapDucky Composite',
       preferredUdc: preferredUdc,
     );
 
     await service.activateProfile(profile);
+    ref.invalidate(storageLootControllerProvider);
+  }
+
+  Future<void> activateBle() async {
+    final service = ref.read(platformGadgetServiceProvider);
+    final preflight = await service.prepareBle();
+    if (!preflight.ready) {
+      state = state.copyWith(
+        message: preflight.message ?? 'Bluetooth is not ready',
+      );
+      return;
+    }
+    await service.activateProfile(
+      GadgetProfile.bluetooth(
+        id: 'ble_${DateTime.now().millisecondsSinceEpoch}',
+        name: 'TapDucky Bluetooth LE',
+      ),
+    );
+    ref.invalidate(storageLootControllerProvider);
   }
 
   Future<void> deactivate() async {
     final service = ref.read(platformGadgetServiceProvider);
     await service.deactivate();
+    // Deactivate folds host-written storage data back into the master image.
+    ref.invalidate(storageLootControllerProvider);
   }
 
   Future<bool> isHostAttached() {
@@ -288,6 +372,28 @@ class HidStatusController extends Notifier<HidStatus> {
     } else {
       activateComposite();
     }
+  }
+
+  /// Arm the USB session, or disarm it when USB is already active. If the
+  /// Bluetooth session is armed instead, switch to USB.
+  Future<void> toggleUsbSessionArmed() async {
+    if (state.sessionArmed) {
+      final wasBle = state.isBleActive;
+      await deactivate();
+      if (!wasBle) return;
+    }
+    await activateComposite();
+  }
+
+  /// Arm the Bluetooth session, or disarm it when Bluetooth is already
+  /// active. If the USB session is armed instead, switch to Bluetooth.
+  Future<void> toggleBleSessionArmed() async {
+    if (state.sessionArmed) {
+      final wasBle = state.isBleActive;
+      await deactivate();
+      if (wasBle) return;
+    }
+    await activateBle();
   }
 
   void toggleDeviceConnected() {
@@ -314,5 +420,10 @@ class HidStatusController extends Notifier<HidStatus> {
     if (v.isEmpty) return null;
     if (v.toLowerCase() == 'auto') return null;
     return v;
+  }
+
+  String? _nonEmpty(String? raw) {
+    final v = raw?.trim() ?? '';
+    return v.isEmpty ? null : v;
   }
 }

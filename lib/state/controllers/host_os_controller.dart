@@ -8,8 +8,8 @@ import '../../../state/controllers/hid_status_controller.dart';
 
 /// Session-scoped host OS diagnostics.
 ///
-/// Native inference follows the current USB connection. The saved manual
-/// label is the fallback when no session result is available.
+/// Native inference follows the current USB or Bluetooth connection. The
+/// saved manual label is the fallback when no session result is available.
 final hostOsControllerProvider =
     NotifierProvider<HostOsController, HostOsDiagnostic>(HostOsController.new);
 
@@ -17,7 +17,7 @@ class HostOsController extends Notifier<HostOsDiagnostic> {
   @override
   HostOsDiagnostic build() {
     ref.listen<HidStatus>(hidStatusControllerProvider, (previous, next) {
-      final inference = _fromUsb(next);
+      final inference = _fromStatus(next);
       if (inference != null) {
         state = inference;
         return;
@@ -27,7 +27,7 @@ class HostOsController extends Notifier<HostOsDiagnostic> {
       final hostLost = previous.deviceConnected && !next.deviceConnected;
       final newHostPresent = next.hostConfigurationRequestCount >
           previous.hostConfigurationRequestCount;
-      final evidenceLost = _fromUsb(previous) != null;
+      final evidenceLost = _fromStatus(previous) != null;
       if (sessionEnded || hostLost || newHostPresent || evidenceLost) {
         clearSessionOs();
       }
@@ -42,18 +42,18 @@ class HostOsController extends Notifier<HostOsDiagnostic> {
       state = _fromManual(manual);
     });
 
-    return _fromUsb(ref.read(hidStatusControllerProvider)) ??
+    return _fromStatus(ref.read(hidStatusControllerProvider)) ??
         _fromManual(ref.read(appSettingsControllerProvider).value?.manualHostOs);
   }
 
   /// Stores a diagnostic label chosen by the user. Passing null returns the
   /// diagnostic to Unknown. This never touches execution state.
   Future<void> setManual(HostOs? os) async {
-    state = _fromUsb(ref.read(hidStatusControllerProvider)) ?? _fromManual(os);
+    state = _fromStatus(ref.read(hidStatusControllerProvider)) ?? _fromManual(os);
     await ref.read(appSettingsControllerProvider.notifier).setManualHostOs(os);
   }
 
-  /// Drops an inferred or verified value when the USB host/session ends.
+  /// Drops an inferred or verified value when the host session ends.
   /// A manually selected label is a persistent user preference and survives.
   void clearSessionOs() {
     if (!state.isSessionScoped) return;
@@ -62,7 +62,7 @@ class HostOsController extends Notifier<HostOsDiagnostic> {
     );
   }
 
-  /// Test seam for session-scoped diagnostics supplied outside USB status.
+  /// Test seam for session-scoped diagnostics supplied outside native status.
   @visibleForTesting
   void applySessionOs(HostOs os, HostOsSource source) {
     assert(os != HostOs.unknown, 'A session OS must be known');
@@ -78,7 +78,7 @@ class HostOsController extends Notifier<HostOsDiagnostic> {
     return HostOsDiagnostic(os: os, source: HostOsSource.manual);
   }
 
-  static HostOsDiagnostic? _fromUsb(HidStatus status) {
+  static HostOsDiagnostic? _fromStatus(HidStatus status) {
     if (!status.sessionArmed || !status.deviceConnected ||
         status.inferredHostOs == HostOs.unknown) {
       return null;

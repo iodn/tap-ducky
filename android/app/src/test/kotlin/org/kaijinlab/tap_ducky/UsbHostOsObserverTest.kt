@@ -53,6 +53,33 @@ class UsbHostOsObserverTest {
   }
 
   @Test
+  fun countsWeightedConfigurationRequestsForEachHost() {
+    assertEquals(9, countConfigurationRequests(capture("windows-usb-a")))
+    assertEquals(1, countConfigurationRequests(capture("linux-01")))
+  }
+
+  @Test
+  fun ignoresShortLanguageIdProbesWhenClassifyingLinux() {
+    fun ev(seconds: String, event: String, details: String) =
+      "irq-14 [001] .... $seconds: $event: $details"
+    val trace = listOf(
+      ev("3.000000", "mtu3_handle_setup", "setup - 00 05 0016 0000 0000"),
+      ev("3.010000", "usb_gadget_set_state", "speed 3/3 state 6 0mA [connected] --> 0"),
+      ev("3.020000", "mtu3_handle_setup", "setup - 80 06 0200 0000 0009"),
+      ev("3.030000", "mtu3_handle_setup", "setup - 80 06 0200 0000 0052"),
+      ev("3.040000", "mtu3_handle_setup", "setup - 80 06 0300 0000 00ff"),
+      ev("3.050000", "mtu3_handle_setup", "setup - 80 06 0301 0409 00ff"),
+      ev("3.060000", "mtu3_handle_setup", "setup - 80 06 0302 0409 00ff"),
+      ev("3.070000", "mtu3_handle_setup", "setup - 80 06 0303 0409 00ff"),
+      ev("3.080000", "mtu3_handle_setup", "setup - 80 06 0304 0409 00ff"),
+      ev("3.090000", "mtu3_handle_setup", "setup - 80 06 0305 0409 00ff"),
+      ev("3.100000", "usb_gadget_set_state", "speed 3/3 state 7 0mA [connected] --> 0"),
+      ev("3.110000", "mtu3_handle_setup", "setup - 80 06 0300 0000 0004"),
+    ).joinToString("\n")
+    assertEquals("linux", classifyUsbHostTrace(trace, 6000).os)
+  }
+
+  @Test
   fun waitsForLateAndroidRequestsAndIgnoresTrafficAfterEnumeration() {
     val capture = capture("android-01")
     val early = capture.substringBefore(

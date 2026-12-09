@@ -9,6 +9,7 @@ import '../data/services/device_info_service.dart';
 import '../data/services/execution_service.dart';
 import '../data/services/hardware_keys_service.dart';
 import '../data/services/platform_gadget_service.dart';
+import '../data/services/storage_loot_service.dart';
 import '../data/storage/prefs_storage.dart';
 import '../data/services/github_store/github_store_service.dart';
 
@@ -51,6 +52,10 @@ final executionServiceProvider = Provider<ExecutionService>((ref) {
 
 final platformGadgetServiceProvider = Provider<PlatformGadgetService>((ref) {
   return PlatformGadgetService();
+});
+
+final storageLootServiceProvider = Provider<StorageLootService>((ref) {
+  return StorageLootService();
 });
 
 // GitHub Store service

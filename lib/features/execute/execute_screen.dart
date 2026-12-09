@@ -599,7 +599,11 @@ class _ExecutionControlCard extends StatelessWidget {
                 ? 'Fill in required parameters'
                 : exec.outcome != null
                     ? exec.status
-                    : hid.deviceConnected ? null : 'Waiting for USB host');
+                    : hid.isBleActive
+                        ? (hid.bleConnected
+                            ? null
+                            : 'Waiting for Bluetooth LE host')
+                        : hid.deviceConnected ? null : 'Waiting for USB host');
 
     return Card(
       child: Padding(
@@ -646,9 +650,16 @@ class _ExecutionControlCard extends StatelessWidget {
 
   String? _blockReason() {
     if (!hid.rootAvailable) return 'Root access required';
-    if (!hid.hidSupported) return 'USB gadget support required';
+    if (!hid.hidSupported && !hid.bleSupported) {
+      return 'USB gadget support required';
+    }
     if (hid.usbRestoring) return hid.message ?? 'Restoring USB…';
     if (!hid.sessionArmed) return 'Arm a session from Dashboard';
+    if (hid.isBleActive) {
+      if (!hid.bleConnected) return 'Waiting for Bluetooth LE host';
+      if (!hid.keyboardWriterReady) return 'Waiting for Bluetooth LE reports';
+      return null;
+    }
     if (!hid.gadgetBound) return hid.message ?? 'Preparing USB HID…';
     return null;
   }

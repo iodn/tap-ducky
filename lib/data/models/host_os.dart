@@ -1,4 +1,4 @@
-/// Host OS diagnostics for the USB target.
+/// Host OS diagnostics for the USB or Bluetooth target.
 ///
 /// The manual label is a diagnostic preference. Scripts get the session
 /// fingerprint directly from the Android backend.
@@ -16,7 +16,7 @@ enum HostOs {
   final String displayName;
 
   static HostOs fromName(String? raw) {
-    final value = raw?.trim() ?? '';
+    final value = raw?.trim().toLowerCase() ?? '';
     if (value.isEmpty) return HostOs.unknown;
     for (final os in HostOs.values) {
       if (os.name == value) return os;
@@ -48,7 +48,7 @@ class HostOsDiagnostic {
 
   bool get isKnown => os != HostOs.unknown;
 
-  /// Inferred and verified values belong to one USB session and must be
+  /// Inferred and verified values belong to one armed session and must be
   /// discarded when that session ends.
   bool get isSessionScoped =>
       source == HostOsSource.inferred || source == HostOsSource.verified;
@@ -80,7 +80,7 @@ class HostOsDiagnostic {
       case HostOsSource.verified:
         return 'Reported by a TapDucky companion on the host.';
       case HostOsSource.inferred:
-        return 'Inferred from USB enumeration.';
+        return 'Inferred from the host connection fingerprint.';
     }
   }
 

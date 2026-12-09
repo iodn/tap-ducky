@@ -12,14 +12,20 @@ class DuckyScriptVariablesTest {
   @Test
   fun verifiesReadAndWritePermissionsForAllKnownHak5Variables() {
     val keyboard = KeyboardMapper(KeyboardLayout.LAYOUT_US)
-    val variables = DuckyScriptVariables({ 1 }, keyboard::getStrokeForChar, seed = 42)
+    var configCount = 5
+    val variables = DuckyScriptVariables(
+      { name -> if (name == "\$_HOST_CONFIGURATION_REQUEST_COUNT") configCount else 1 },
+      keyboard::getStrokeForChar,
+      seed = 42,
+      setConfigCount = { configCount = it },
+    )
     val readOnly = DuckyScriptVariables.readOnly
     val unavailable = DuckyScriptVariables.unavailable
     val writable = DuckyScriptVariables.reserved - readOnly - unavailable
-    assertEquals(17, readOnly.size)
-    assertEquals(8, writable.size)
-    assertEquals(23, unavailable.size)
-    assertEquals(48, DuckyScriptVariables.reserved.size)
+    assertEquals(26, readOnly.size)
+    assertEquals(23, writable.size)
+    assertEquals(0, unavailable.size)
+    assertEquals(49, DuckyScriptVariables.reserved.size)
 
     for (name in readOnly) {
       assertNotNull(name, variables.read(name))
@@ -33,6 +39,43 @@ class DuckyScriptVariablesTest {
     for (name in unavailable) {
       assertThrows(name, DuckyVariableException::class.java) { variables.read(name) }
       assertThrows(name, DuckyVariableException::class.java) { variables.write(name, 0) }
+    }
+  }
+
+  @Test
+  fun assigningTheOsVariableOverridesDetectionUntilRestart() {
+    val detected = DuckyScriptHostOs.constant("WINDOWS")!!
+    val variables = DuckyScriptVariables({ detected }, { null })
+    assertEquals(detected, variables.read(DuckyScriptHostOs.variable))
+    assertEquals(detected, variables.read(DuckyScriptHostOs.hostVariable))
+    assertTrue(variables.write(DuckyScriptHostOs.variable, DuckyScriptHostOs.constant("LINUX")!!))
+    assertEquals(DuckyScriptHostOs.constant("LINUX"), variables.read(DuckyScriptHostOs.variable))
+    assertEquals(detected, variables.read(DuckyScriptHostOs.hostVariable))
+    variables.resetForRestart()
+    assertEquals(detected, variables.read(DuckyScriptHostOs.variable))
+  }
+
+  @Test
+  fun assigningTheConfigurationCountRebasesReads() {
+    var count = 9
+    val variables = DuckyScriptVariables(
+      { name -> if (name == "\$_HOST_CONFIGURATION_REQUEST_COUNT") count else null },
+      { null },
+      setConfigCount = { count = it },
+    )
+    assertEquals(9, variables.read("\$_HOST_CONFIGURATION_REQUEST_COUNT"))
+    assertTrue(variables.write("\$_HOST_CONFIGURATION_REQUEST_COUNT", 0))
+    assertEquals(0, variables.read("\$_HOST_CONFIGURATION_REQUEST_COUNT"))
+  }
+
+  @Test
+  fun randomAsciiSpecialAndCharUseTheDocumentedSets() {
+    val variables = DuckyScriptVariables({ null }, { null }, seed = 7)
+    val specials = "!@#\$%^&*()"
+    val all = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" + specials
+    repeat(32) {
+      assertTrue(variables.read("\$_RANDOM_ASCII_SPECIAL")!!.toChar() in specials)
+      assertTrue(variables.read("\$_RANDOM_ASCII_CHAR")!!.toChar() in all)
     }
   }
 
@@ -61,6 +104,67 @@ class DuckyScriptVariablesTest {
     assertEquals(0, variables.read(name))
     estimator.estimate("$name = TRUE")
     assertEquals(1, variables.read(name))
+  }
+
+  @Test
+  fun stringTextSubstitutesRuntimeVariables() {
+    val estimator = DuckyScriptEstimator(
+      DuckyScriptVariables({ null }, { null }),
+      { text, delay -> text.length.toLong() * (10 + delay) },
+      { 0 },
+    )
+    assertEquals(40L, estimator.estimate("VAR \$A = 12\nSTRING x \$A"))
+    assertEquals(20L, estimator.estimate("STRING \$?"))
+    assertEquals(60L, estimator.estimate("STRING (\$_BUTTON_TIMEOUT)"))
+    assertEquals(80L, estimator.estimate("STRING \$UNKNOWN"))
+  }
+
+  @Test
+  fun parseSpeedAddsPerInstructionTime() {
+    fun estimator() = DuckyScriptEstimator(
+      DuckyScriptVariables({ null }, { null }),
+      { text, delay -> text.length.toLong() * (10 + delay) },
+      { 0 },
+    )
+    assertEquals(25L, estimator().estimate("\$_PAYLOAD_PARSE_SPEED = 5\nDELAY 20"))
+    assertEquals(40L, estimator().estimate("\$_PAYLOAD_PARSE_SPEED = 30\nDELAY 20"))
+    assertEquals(20L, estimator().estimate("\$_PAYLOAD_PARSE_SPEED = 0\nDELAY 20"))
+  }
+
+  @Test
+  fun stringDelayFamilyControlsPerCharacterTiming() {
+    val textDuration = { text: String, delay: Int -> text.length.toLong() * (10 + delay) }
+    val estimator = DuckyScriptEstimator(
+      DuckyScriptVariables({ null }, { null }),
+      textDuration,
+      { 5 },
+    )
+    assertEquals(20L, estimator.estimate("STRING ab"))
+    assertEquals(40L, estimator.estimate("DEFAULT_STRING_DELAY 10\nSTRING ab"))
+    assertEquals(40L, estimator.estimate("STRING_DELAY 10\nSTRING ab"))
+    assertEquals(60L, estimator.estimate("STRING_DELAY 10\nSTRING ab\nSTRING cd"))
+    assertEquals(40L, estimator.estimate("STRING_DELAY 10 xy"))
+    assertEquals(60L, estimator.estimate("DEFAULT_STRING_DELAY 10\nSTRING_DELAY 0\nSTRING ab\nSTRING cd"))
+    assertEquals(45L, estimator.estimate("DEFAULT_STRING_DELAY 10\nSTRINGLN ab"))
+  }
+
+  @Test
+  fun rawHidCommandsShareTheKeyTapEstimate() {
+    val estimator = DuckyScriptEstimator(
+      DuckyScriptVariables({ null }, { null }),
+      { text, delay -> text.length.toLong() * (10 + delay) },
+      { 5 },
+    )
+    assertEquals(5L, estimator.estimate("KEYCODE 0x0204"))
+    assertEquals(5L, estimator.estimate("MEDIA VOLUME_UP"))
+    assertEquals(5L, estimator.estimate("KEY_DOWN 0x04"))
+    assertEquals(5L, estimator.estimate("MOD_KEY_UP 0x02 0x04"))
+    assertEquals(0L, estimator.estimate("MOD_DOWN 0x02"))
+    assertEquals(5L, estimator.estimate("GLOBE F5"))
+    assertEquals(5L, estimator.estimate("SYSRQ r"))
+    assertEquals(10L, estimator.estimate("ALTCHAR 65"))
+    assertEquals(15L, estimator.estimate("ALTSTRING ABC"))
+    assertEquals(0L, estimator.estimate("DUCKY_LANG de"))
   }
 
   @Test
@@ -205,13 +309,63 @@ class DuckyScriptVariablesTest {
   }
 
   @Test
+  fun exfilModeToggleDrivesTheReflectionCallback() {
+    val states = mutableListOf<Boolean>()
+    val variables = DuckyScriptVariables({ null }, { null }, setExfilReflection = {
+      states.add(it)
+      true
+    })
+    assertEquals(0, variables.read("\$_EXFIL_MODE_ENABLED"))
+    assertTrue(variables.write("\$_EXFIL_MODE_ENABLED", 1))
+    assertEquals(1, variables.read("\$_EXFIL_MODE_ENABLED"))
+    assertEquals(listOf(true), states)
+    assertTrue(variables.write("\$_EXFIL_MODE_ENABLED", 0))
+    assertEquals(listOf(true, false), states)
+    assertTrue(variables.write("\$_EXFIL_MODE_ENABLED", 1))
+    variables.resetForRestart()
+    assertEquals(0, variables.read("\$_EXFIL_MODE_ENABLED"))
+    assertEquals(listOf(true, false, true, false), states)
+  }
+
+  @Test
+  fun storageVariablesExposeActivityTimeoutAndLedFlags() {
+    val variables = DuckyScriptVariables({ null }, { null })
+    assertEquals(1000, variables.storageActivityTimeoutMs())
+    assertTrue(variables.write("\$_STORAGE_ACTIVITY_TIMEOUT", 2500))
+    assertEquals(2500, variables.storageActivityTimeoutMs())
+    assertTrue(variables.write("\$_STORAGE_LEDS_ENABLED", 0))
+    assertEquals(0, variables.read("\$_STORAGE_LEDS_ENABLED"))
+    variables.resetForRestart()
+    assertEquals(1000, variables.storageActivityTimeoutMs())
+    assertEquals(1, variables.read("\$_STORAGE_LEDS_ENABLED"))
+  }
+
+  @Test
+  fun jitterPicksARandomDelayUpToTheConfiguredMaximum() {
+    val variables = DuckyScriptVariables({ null }, { null }, seed = 5)
+    assertEquals(0, variables.interKeyDelayMs(0))
+    assertFalse(variables.jitterActive())
+    assertTrue(variables.write("\$_JITTER_ENABLED", 1))
+    assertTrue(variables.jitterActive())
+    assertTrue(variables.write("\$_JITTER_MAX", 20))
+    repeat(32) {
+      val delay = variables.interKeyDelayMs(0)
+      assertTrue("delay=$delay", delay in 0..20)
+    }
+    assertEquals(30, variables.interKeyDelayMs(30))
+    assertTrue(variables.write("\$_JITTER_ENABLED", 0))
+    assertFalse(variables.jitterActive())
+    assertEquals(0, variables.interKeyDelayMs(0))
+  }
+
+  @Test
   fun rejectsUnsupportedWritesBeforeRunningAnyCommands() {
-    for (assignment in listOf("\$_JITTER_MAX = 20", "VAR \$_STORAGE_LEDS_ENABLED = TRUE")) {
+    for (assignment in listOf("\$_CURRENT_ATTACKMODE = 1")) {
       val error = assertThrows(DuckyExpressionSyntaxException::class.java) {
         DuckyScriptParser().parse("STRING sample\n$assignment")
       }
       assertEquals(2, error.lineNumber)
-      assertTrue(error.message!!.contains("unavailable in TapDucky"))
+      assertTrue(error.message!!.contains("read-only"))
     }
   }
 
@@ -263,6 +417,8 @@ class DuckyScriptVariablesTest {
     variables.write("\$_RANDOM_MIN", 65535)
     assertEquals(65535, variables.read("\$_RANDOM_INT"))
     assertEquals(42, variables.read("\$_RANDOM_SEED"))
+    assertTrue(variables.write("\$_RANDOM_SEED", 7))
+    assertEquals(7, variables.read("\$_RANDOM_SEED"))
     assertEquals(0, DuckyScriptVariables({ null }, { null }).read("\$_RANDOM_MIN"))
   }
 
@@ -349,7 +505,8 @@ class DuckyScriptVariablesTest {
       "\$_RANDOM_UPPER_LETTER_KEYCODE" to
         "No single-stroke characters for \$_RANDOM_UPPER_LETTER_KEYCODE in the selected layout",
       "\$_CURRENT_VID" to "\$_CURRENT_VID is unavailable for the current USB gadget",
-      "\$_NUMLOCK_ON" to "\$_NUMLOCK_ON is a Hak5 variable unavailable in TapDucky",
+      "\$_NUMLOCK_ON" to "\$_NUMLOCK_ON is unavailable for the current USB gadget",
+      "\$_STORAGE_ACTIVE" to "\$_STORAGE_ACTIVE is unavailable for the current USB gadget",
     )
     for ((variable, expectedMessage) in invalidReads) {
       val error = assertThrows(DuckyVariableException::class.java) {
