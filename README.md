@@ -1,324 +1,217 @@
-# TapDucky - Android USB HID Keystroke Injector
+<p align="center">
+  <img src="assets/images/logo.png" width="140" alt="TapDucky logo">
+</p>
 
-<a href="https://github.com/iodn/tap-ducky/releases">
-<img src="assets/images/logo.png" width="160" alt="TapDucky icon" align="left" style="border: solid 1px #ddd;"/>
-</a>
-<div>
-<h3 style="font-size: 2.2rem; letter-spacing: 1px;">TapDucky - Android USB HID Keystroke Injector</h3>
-<p style="font-size: 1.15rem; font-weight: 500;"> <strong>Open-source DuckyScript runner for rooted Android with USB Gadget (ConfigFS) support</strong><br> <strong>TapDucky</strong> lets you create, customize, schedule, and run DuckyScript on Android by emulating a USB keyboard, mouse, or composite HID device for authorized testing and automation. It includes payload parameterization, multiple scheduler triggers, execution logs, and a GitHub-backed payload library with automatic DuckyScript validation and optional Digispark <code>.ino</code> conversion.</p>
+<h1 align="center">TapDucky - Android USB HID Keystroke Injector</h1>
 
-<div align="center">
+<p align="center">
+  DuckyScript 1.0 and DuckyScript 3.0 payload runner for rooted Android, with USB HID and Bluetooth LE HID output.
+</p>
 
-  [![GitHub License](https://img.shields.io/github/license/iodn/tap-ducky)](LICENSE)
-  [![Issues](https://img.shields.io/github/issues/iodn/tap-ducky.svg)](https://github.com/iodn/tap-ducky/issues)
-  [![Pull Requests](https://img.shields.io/github/issues-pr/iodn/tap-ducky.svg)](https://github.com/iodn/tap-ducky/pulls)
-  [![Android Version](https://img.shields.io/badge/Android-11.0%2B-green.svg)](https://www.android.com)
-  [![Root Required](https://img.shields.io/badge/Root-Required-red.svg)](#)
+<p align="center">
+  <a href="https://github.com/iodn/tap-ducky/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/iodn/tap-ducky"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/iodn/tap-ducky"></a>
+  <a href="https://github.com/iodn/tap-ducky/issues"><img alt="Issues" src="https://img.shields.io/github/issues/iodn/tap-ducky"></a>
+  <img alt="Android 11+" src="https://img.shields.io/badge/Android-11%2B-green">
+  <img alt="Root required" src="https://img.shields.io/badge/Root-required-red">
+</p>
 
-  <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; justify-content:center;">
-   <a href="https://f-droid.org/en/packages/org.kaijinlab.tap_ducky/" style="display:inline-flex; align-items:center;">
-    <img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png"
-         alt="Get it on F-Droid"
-         style="display:block; height:102px; width:auto;">
-    </a>
-    <a href="https://github.com/iodn/tap-ducky/releases" style="display:inline-flex; align-items:center;">
-      <img src="assets/images/get-it-on-github.png" alt="GitHub Releases" style="display:block; height:100px; width:auto;">
-    </a>
-  </div>
-</div>
+<p align="center">
+  <a href="https://f-droid.org/en/packages/org.kaijinlab.tap_ducky/"><img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png" height="80" alt="Get it on F-Droid"></a>
+  <a href="https://github.com/iodn/tap-ducky/releases"><img src="assets/images/get-it-on-github.png" height="80" alt="Get it on GitHub"></a>
+</p>
 
-
-## Overview
-
-- USB HID gadget profiles (no external USB dongle required on supported/rooted devices):
-  - Keyboard, Mouse, and Composite profiles with configurable VID/PID, manufacturer/product strings, and power draw.
-- DuckyScript pipeline:
-  - Live validation with human‑readable issues/warnings, placeholder parameters, delay multiplier, and optional jitter for human‑like timing.
-- Payload management:
-  - Create/edit payloads with name/description/tags/parameters, quick share/export, and built‑in templates/wizard.
-  - Optional offline "Draft with AI": describe a goal and a local LiteRT‑LM model writes a validated DuckyScript using the app's full command set.
-- GitHub Payload Store:
-  - Add sources, browse repositories, preview files with validation, import supported scripts; auto‑detects DuckyScript and converts Digispark `.ino` sketches when possible.
-- Scheduler:
-  - One‑time at date/time, on App cold start, on App foreground, or when HID session is armed (device_connected), with optional daily time window.
-- Execution & Logs:
-  - Tabbed execute view, parameter prompts, run/cancel, execution history, and structured logs with export/clear and level filter.
-- Device diagnostics:
-  - Snapshot of device, kernel/gadget status, UDC info, keyboard layouts; copy‑to‑clipboard; emulator detection note.
-  - Host OS diagnostics appear on the Device and active session screens. TapDucky uses passive USB evidence when supported and otherwise shows the saved manual label or Unknown.
-
-Note: A rooted device with Linux USB gadget (ConfigFS) support is required. Use a physical device as emulators cannot validate HID behavior.
+TapDucky turns a rooted Android phone into a programmable HID device. Write or import a DuckyScript payload, choose USB or Bluetooth LE, and run it from the app, a schedule, a dial code, a volume-key gesture, or a matching notification.
 
 ## Features
 
-- Payload Editor & Parameters
-  - Create payloads with name/description/tags.
-  - Add typed parameters with default values, required flags, and per‑execution overrides.
-  - Built‑in DuckyScript validator with line/issue mapping and command counts.
-  - Share a single payload or export a pack.
-
-- GitHub Payload Store
-  - Manage multiple GitHub sources (user/repo/branch/path).
-  - Browse directories and preview files with format detection (DuckyScript, TapDucky JSON, Digispark script (.ino) converted).
-  - Import validated scripts directly into your library; failed validations show reasoned previews.
-
-- Execute & Test
-  - Validate before run; prompt for parameter values; run or cancel with execution IDs.
-  - Quick HID tests: keyboard key press, mouse move, and Ctrl+Alt+Del.
-  - Engine-based script estimate, excluding host readiness and scheduled waits.
-  - Wakelock control to keep sessions active during execution.
-
-- Scheduler & Triggers
-  - Triggers: one_time, app_cold_start, app_foreground, device_connected (session armed).
-  - Optional daily time window (HH:MM → HH:MM), including wrap‑around at midnight.
-  - Enable/disable, edit, and delete schedules; last run tracked.
-  - Dial shortcut bindings via secret codes (auto‑arm + background execution).
-    - Supported codes: *#*#38250#*#*, *#*#38251#*#*, *#*#38252#*#*, *#*#38253#*#*
-    - Binding keys per code: enabled, mode (last executed | selected payload), payload (when mode = selected payload)
-
-- Device & HID Profiles
-  - Activate Keyboard, Mouse, or Composite profiles with configurable IDs/strings/power.
-  - Recognizes an already-bound TapDucky session after reopening without rebinding USB or automatically arming a new session.
-  - Keyboard layout selection and code/ID resolution.
-  - Status stream shows ACTIVE/IDLE, writer readiness, host connection state, and the observed host-present transition count.
-
-- Logs & History
-  - Logs tab with level filter (all/info/debug/warn/error), export to share, clear all.
-  - Execution history details with metadata and share.
-
-### User‑facing
-- Dashboard with quick status cards, payload/library stats, and scheduler summary.
-- Clear empty states and step‑by‑step wizards for first‑time setup/imports.
-- Material 3 theming, dynamic light/dark color schemes.
-
-### Technical/architectural
-- Platform channels (Android):
-  - Method Channel: `org.kaijinlab.tap_ducky/gadget`
-    - `checkRoot`, `checkSupport`, `listUdcs`, `getStatus`, `getDiagnostics`
-    - `getKeyboardLayouts`, `setKeyboardLayout`, `resolveKeyboardLayoutId`, `setKeyboardLayoutByCode`
-    - `activateProfile`, `deactivate`, `panicStop`, `retryOpenHidWriters`
-    - `executeDuckyScript(script, delayMultiplier, executionId?)`, `cancelExecution(executionId)`
-    - Test helpers: `testKeyboardKey(label)`, `testMouseMove(dx,dy,wheel,buttons)`, `testCtrlAltDel()`
-  - Event Channels:
-    - `org.kaijinlab.tap_ducky/gadget_logs`
-    - `org.kaijinlab.tap_ducky/gadget_status`
-    - `org.kaijinlab.tap_ducky/gadget_exec`
-- HID Profiles model: keyboard/mouse/composite with VID/PID, strings, serial, power.
-- DuckyScript:
-  - Parsing to steps; supports DELAY/STRING/keys/raw commands; placeholder resolution; base key delay; jitter.
-  - Validator returns issues with severity and line mapping; used across editor/store/execute flows.
-  - TRY/CATCH/END_TRY, WAIT_FOR, SLEEP_UNTIL, FUNCTION args, and scoped variables.
-  - Unicode fallback modes (warn+skip / skip / ASCII transliteration).
-  - Structured exec error codes in the execution stream.
-- Scheduling engine:
-  - Triggers (cold start, foreground, armed, one‑time), daily time window rules, persistence in SharedPreferences.
-- State management: Riverpod 3, go_router navigation, clean repository/services/controllers separation.
-
-## DuckyScript / Keystroke Engine
-
-TapDucky includes a full DuckyScript-style engine implemented natively on Android (Kotlin) with expression evaluation and structured control flow. It supports keyboard, mouse/pointer, timing, variables/defines, functions, and simple randomness utilities.
-
-Supported command families (high level):
-- Text and timing: STRING, STRINGLN, STRING_DELAY, DELAY, DEFAULTDELAY/DEFAULT_DELAY, REM (and REM_BLOCK)
-- Keys and combos: ENTER, TAB, ESC, SPACE, BACKSPACE, arrows, navigation keys (HOME/END/PGUP/PGDN/INS/DEL), F1–F24, media keys, numpad keys
-- Modifier combos: GUI/WIN/COMMAND, CTRL/CONTROL, ALT/OPTION, SHIFT with additional key tokens (e.g., GUI r, CTRL ALT DEL)
-- Hold/release and injected modifiers: HOLD, RELEASE, INJECT_MOD (set/clear modifier mask persisting across subsequent key taps)
-- Pointer/mouse: MOUSE/POINTER CLICK, HOLD, DRAG, MOVE, SCROLL with buttons LEFT/RIGHT/MIDDLE and relative dx/dy and repeat count
-- Control flow: IF / ELSE IF / ELSE / END_IF, WHILE / END_WHILE
-- Functions and calls: FUNCTION / END_FUNCTION, CALL_FUNCTION, RETURN
-- Variables and constants: VAR $name = expr, DEFINE NAME value, and the $? exit code. DETECT_OS() and the read-only $_OS variable support Hak5-style host OS checks.
-- Random generators: RANDOM_LOWERCASE_LETTER, RANDOM_UPPERCASE_LETTER, RANDOM_LETTER, RANDOM_NUMBER, RANDOM_SPECIAL, RANDOM_CHAR
-- Attack mode passthrough: ATTACKMODE (proxied to the gadget manager layer when applicable)
-
-Notes on behavior:
-- Default delay: DEFAULTDELAY/DEFAULT_DELAY sets a base delay applied after each executable command (scaled by the run-time delay multiplier).
-- Expression evaluator: arithmetic, comparisons, and logical expressions are supported in IF/WHILE and VAR assignments; non-zero is true.
-- Repetition: REPEAT N duplicates the previous command N times. The sum of REPEAT counts in a script can be up to 20,000.
-- Keyboard mapping: full HID usage mapping with layout selection; common aliases supported (ESC/ESCAPE, BKSP/BACKSPACE, etc.).
-- Execution streams: step/start/done/error events are emitted with progress, for real-time UI updates and logs.
-
-Mouse/Pointer syntax quick reference:
-- MOUSE CLICK [LEFT|RIGHT|MIDDLE] [num]
-- MOUSE HOLD [LEFT|RIGHT|MIDDLE] [dx] [dy] [num]
-- MOUSE DRAG [LEFT|RIGHT|MIDDLE] [dx] [dy] [num]
-- MOUSE MOVE [dx] [dy] [num]
-- MOUSE SCROLL [UP|DOWN] [num]
-
-Capability matrix (selected):
-
-| Feature group | Sub-feature | Supported | Notes |
-|---|---|:---:|---|
-| Text/timing | STRING / STRINGLN / STRING_DELAY | ✅ | Per-char timing for STRING_DELAY; global delay via DEFAULTDELAY |
-| Text blocks | STRING/STRINGLN blocks | ✅ | Multiline blocks terminated by END_STRING / END_STRINGLN |
-| Timing | DELAY, DEFAULTDELAY/DEFAULT_DELAY | ✅ | DEFAULT applies after each executable step |
-| Repeat | REPEAT N | ✅ | Duplicates the previous command N times |
-| Comments | REM, REM_BLOCK/END_REM | ✅ | Non-executable |
-| Modifiers | GUI/WIN, CTRL, ALT, SHIFT combos | ✅ | Parsed as a single combo step |
-| Key commands | Explicit key names | ✅ | All keys/aliases listed in “Explicit key and alias support” |
-| Hold/release | HOLD, RELEASE | ✅ | Tracks held set; pairs with INJECT_MOD |
-| Explicit key state | KEYDOWN, KEYUP | ✅ | Direct key down/up control for combos and held keys |
-| Injected modifiers | INJECT_MOD | ✅ | Persisting modifier mask until cleared |
-| Mouse/pointer | MOUSE/POINTER CLICK/HOLD/DRAG/MOVE/SCROLL | ✅ | Relative motion with repeat counts |
-| Control flow | IF/ELSE IF/ELSE/END_IF | ✅ | Nested chains supported |
-| Loops | WHILE/END_WHILE | ✅ | Condition evaluated with expression engine |
-| Functions | FUNCTION/END_FUNCTION, CALL/CALL_FUNCTION, RETURN | ✅ | Supports arguments; RETURN sets $? |
-| Variables | VAR $name = expr | ✅ | Integers, 0..65535 stored; $? is exit code; scoped locals |
-| Defines | DEFINE NAME value | ✅ | Simple text substitution before parse |
-| Error handling | TRY/CATCH/END_TRY | ✅ | Recoverable failures without aborting script |
-| Waits | WAIT_FOR, SLEEP_UNTIL | ✅ | Host/UDC/keyboard readiness + timed waits |
-| Random | RANDOM_* generators | ✅ | Lower/upper/letter/number/special/char |
-| Attack modes | ATTACKMODE | ⚠️ | Parsed, but no backend handler is implemented yet |
-
-Note: The validator surfaces syntax issues, unknown commands, and structure errors before execution. See the Payload Editor for in-UI validation results with line numbers.
-
-Execution timing highlights:
-- Separate multipliers for script pauses and USB key-report timing. Key pacing is set on the phone, not in the host OS.
-- Periodic flush during long STRING runs to reduce host keybuffer overruns.
-- Host-aware backoff and grace window for transient HID disconnects.
-- Hardware-aware estimate calibration when micro-sleep is unavailable.
-
-
-### Explicit key and alias support
-
-Note: In addition to the listed aliases, TapDucky accepts snake_case forms like down_arrow, up_arrow, left_arrow, right_arrow, page_up, page_down, print_screen, scroll_lock, num_lock, caps_lock, string_delay, default_delay, etc. These are normalized internally.
-- Modifiers (left/right variants supported where noted):
-  - Left: CTRL/CONTROL, SHIFT, ALT/OPTION, GUI/WINDOWS/COMMAND/WIN
-  - Right: RCTRL/RCONTROL, RSHIFT, RALT, RGUI/RWINDOWS/RCOMMAND
-
-- System/navigation keys (aliases included):
-  - ENTER
-  - ESC/ESCAPE
-  - BACKSPACE/BKSP
-  - TAB
-  - SPACE
-  - DELETE/DEL
-  - INSERT/INS
-  - HOME, END
-  - PAGEUP, PAGEDOWN
-  - Arrows: UP/UPARROW, DOWN/DOWNARROW, LEFT/LEFTARROW, RIGHT/RIGHTARROW
-  - LOCKS: CAPSLOCK, NUMLOCK, SCROLLLOCK
-  - PRINTSCREEN/PRINTSCRN/PRTSCN
-  - PAUSE/BREAK
-  - MENU/APP
-
-- Function keys:
-  - F1–F24
-
-- Numpad keys (aliases included):
-  - NUMPAD_0/KP0, NUMPAD_1/KP1, NUMPAD_2/KP2, NUMPAD_3/KP3, NUMPAD_4/KP4,
-    NUMPAD_5/KP5, NUMPAD_6/KP6, NUMPAD_7/KP7, NUMPAD_8/KP8, NUMPAD_9/KP9
-  - NUMPAD_PLUS/KPPLUS, NUMPAD_MINUS/KPMINUS, NUMPAD_MULTIPLY/KPASTERISK,
-    NUMPAD_DIVIDE/KPSLASH, NUMPAD_ENTER/KPENTER, NUMPAD_PERIOD/KPDOT
-
-- Media keys (aliases included):
-  - MEDIA_PLAYPAUSE/PLAYPAUSE
-  - MEDIA_STOP/STOPCD
-  - MEDIA_PREV/PREVIOUSSONG
-  - MEDIA_NEXT/NEXTSONG
-  - MEDIA_VOLUMEUP/VOLUMEUP
-  - MEDIA_VOLUMEDOWN/VOLUMEDOWN
-  - MEDIA_MUTE/MUTE
-
-- Alphanumeric shortcuts:
-  - Single characters A–Z and digits 0–9 map to corresponding HID usage codes.
-
-### Examples
-
-- CTRL ALT DEL
-- GUI r
-- SHIFT TAB
-- STRING_DELAY 15 Hello world
-- MOUSE CLICK LEFT 2
-- MOUSE MOVE 40 0 3
-
-## Scheduler Triggers (Details)
-
-- One‑time
-  - Runs once at a specified date/time, if within the optional time window.
-- App Start (Cold Start)
-  - Runs once when the app starts from a true cold start (not when resuming from background).
-- App Open (Foreground)
-  - Runs each time the app comes to the foreground; can run many times.
-- Session Armed
-  - Runs when the HID session is armed (USB gadget binds to UDC) — typically when you tap "Arm Session".
-
-## Payloads Management
-
-- Create/edit payloads with parameters and defaults.
-- Validate scripts live. Open **Settings > DuckyScript reference** to search commands, variables, and examples offline.
-- Share individual payloads or export a pack; import from the GitHub Store.
-
-## Device Diagnostics
-
-- View kernel/UDC list, HID writers readiness, active profile state, host connection state, and the host-present transition count.
-- Passive host OS inference runs while armed on compatible MTU3 and DWC3 controllers. Recognized Windows, macOS, Android, and Linux signatures show the OS name and logo. A detection message appears while enumeration evidence is still being collected. The Windows rule also recognizes a compatibility descriptor sequence observed on a reconnect without the Microsoft string request. [Microsoft USB OS descriptors](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/microsoft-defined-usb-descriptors#why-does-windows-issue-a-string-descriptor-request-to-index-0xee)
-- Ambiguous signatures and controllers without a usable trace event fall back to the manual label or **Unknown** in the UI. Apple and Linux-family hosts can share enumeration patterns. DuckyScript reads the armed USB fingerprint through `$_OS`. Raw USB observations stay in a bounded local trace buffer for the armed session.
-- OS logos are resized and tinted from Font Awesome Free 6.7.2 brand icons by Fonticons, Inc. [Icon license](https://fontawesome.com/license/free)
-- Copy values to clipboard and refresh snapshot/diagnostics independently.
-
-## Developer Notes
-
-- All privileged HID actions require root and a kernel with ConfigFS gadget support.
-- On Android 8+, notifications use a dedicated channel; foreground service keeps the HID session active.
-- App avoids coupling runtime UI strings to Android resources in the service layer to reduce resource merge risk.
+- **USB HID** - keyboard, mouse, or composite gadget, configurable VID/PID, manufacturer/product strings, and power draw. Host OS is inferred passively from USB enumeration.
+- **Bluetooth LE HID** - HOGP keyboard, mouse, and consumer control, configurable advertised name, battery service, host OS inferred from the GATT client fingerprint.
+- **DuckyScript engine** - supports DuckyScript 1.0 and 3.0: text, keys, modifiers, pointer, timing, REPEAT, variables, expressions, IF/WHILE, functions, TRY/CATCH, host/lifecycle commands, and random generators.
+- **Payload library** - editor with validation, parameters, tags, share/export, GitHub payload sources, and optional Digispark `.ino` conversion.
+- **Execution** - parameter prompts, run/cancel, live console, execution history, and level-filtered logs.
+- **Automation** - one-time, cold-start, foreground, and armed-session schedules, dial shortcuts, volume-key hotkeys, notification triggers.
+- **Diagnostics** - root/UDC/gadget status, HID writer readiness, host connection state, host OS, and storage loot overview.
 
 ## Requirements
 
-- Rooted Android device with Linux USB Gadget (ConfigFS) support
-- Android 11+
-- Physical device (emulators cannot validate USB gadget behavior)
+- Rooted Android 11+ device with Linux USB gadget (ConfigFS) support.
+- A physical device. Emulators cannot validate USB gadget or HID behavior.
+- Bluetooth LE advertising support for the BLE transport.
+- Notification access for notification triggers.
 
 ## Installation
 
-Use **Settings > App updates** to check for stable GitHub releases or opt into notifications. Background checks run approximately daily when Android allows them. GitHub APK downloads require confirmation and only update installations signed with the same key. If you installed TapDucky through F-Droid, update it there.
+1. Install from [F-Droid](https://f-droid.org/en/packages/org.kaijinlab.tap_ducky/) or the [latest GitHub release](https://github.com/iodn/tap-ducky/releases).
+2. Grant root when your root manager asks.
+3. Open TapDucky, choose USB or Bluetooth in **Arm Session**, and run a test payload from **Execute**.
 
-For maintainers: publish a stable `vX.Y.Z` GitHub release with a higher Android `versionCode`, signed with the same release key. Keep the APK names `tapducky-arm64-v8a-release.apk`, `tapducky-armeabi-v7a-release.apk`, and `tapducky-x86_64-release.apk` for the ABIs you publish. The release title can include the build number (`X.Y.Z+N`), which must match the APK if included.
+## DuckyScript support
 
-Use the Flutter revision pinned in `.github/workflows/release.yml`, then run `flutter pub get --enforce-lockfile`, `python3 tools/build_usbids_db.py`, and `flutter build apk --release --split-per-abi --no-tree-shake-icons`. Before publishing, verify each APK's package name, ABI, version name, and version code. Compare its signing certificate to the previous GitHub release; never silently replace the historical signing identity. The Gradle configuration keeps the same version code on all three splits.
+The keystroke engine is implemented on-device in Kotlin and runs the same script over USB or Bluetooth LE. It supports **DuckyScript 1.0** and **DuckyScript 3.0**. The engine does not require a version declaration: any command it implements runs in any payload. The 1.0 and 3.0 columns show what runs in a script written to each language style, TapDucky extensions are noted in the table.
 
-F-Droid tracks Git tags and builds from source, not the GitHub APK uploads. Publish the release commit under a new stable tag (for this release, `v1.0.10` with `version: 1.0.10+10`). Keep the single Flutter commit pin in the workflow: F-Droid extracts it during prebuild. APK builds, tests, verification, and uploads are performed locally. The workflow is manual-only and checks release metadata without compiling anything; pushes and tags do not trigger CI. F-Droid's current recipe builds ARM64 only; its scheduling, signing, and publication are managed by F-Droid, not GitHub Actions.
+| Capability | 1.0 | 3.0 | Notes |
+|---|:---:|:---:|---|
+| `STRING`, `STRINGLN`, and multiline blocks | ✅ | ✅ | Blocks end with `END_STRING` / `END_STRINGLN`. |
+| `DELAY`, `DEFAULTDELAY` | ✅ | ✅ | Base delay scales with the run-time delay multiplier. |
+| `STRING_DELAY` | ✅ | ✅ | Per-character delay, accepted in either script style. |
+| `REM`, `REM_BLOCK`, `//` comments | ✅ | ✅ | |
+| Named keys, modifiers, and combos | ✅ | ✅ | Full key and alias table below. |
+| `REPEAT N` and `REPEAT N command` | ✅ | ✅ | Inline and legacy forms, each budget is capped at 20,000 repetitions. |
+| Pointer commands (`MOUSE` / `POINTER`) | ✅ | ✅ | Click, hold, drag, move, scroll. |
+| `HOLD`, `RELEASE` | - | ✅ | Held non-modifier keys use the six keyboard report slots. |
+| Explicit HID: `KEYCODE`/`INJECT`, `KEY_DOWN`/`KEY_UP`, `MOD_DOWN`/`MOD_UP`, `MOD_KEY_DOWN`/`MOD_KEY_UP` | - | ✅ | Numeric HID usage codes and modifier masks. |
+| `INJECT_MOD`, `INJECT_VAR` | - | ✅ | Persistent modifier mask and expression-driven injection. |
+| `IF` / `ELSE IF` / `ELSE` / `END_IF`, `WHILE` | - | ✅ | Nested control flow, non-zero is true. |
+| `FUNCTION`, `CALL`/`CALL_FUNCTION`, `RETURN` | - | ✅ | Arguments, local scope, `$?` result, call depth 64. |
+| `TRY` / `CATCH` / `END_TRY` | - | ✅ | Handles runtime failures, does not catch cancellation or parse errors. |
+| `DEFINE` text substitution | ✅ | ✅ | Expanded before parsing. |
+| `VAR`, expressions, `$?` | - | ✅ | Integers 0–65535, arithmetic, bitwise, comparison, logical operators. |
+| System variables and `DETECT_OS()` | - | ✅ | `$_OS`, `$_HOST_OS`, random, lock, storage, LED, and exfil variables. |
+| Random generators | - | ✅ | `RANDOM_LOWERCASE_LETTER`, `RANDOM_UPPERCASE_LETTER`, `RANDOM_LETTER`, `RANDOM_NUMBER`, `RANDOM_SPECIAL`, `RANDOM_CHAR`. |
+| Host/lifecycle: `WAIT_FOR_*`, `SLEEP_UNTIL`, `SAVE/RESTORE_ATTACKMODE`, `HIDE/RESTORE/RESTART_PAYLOAD`, `RESET`, `STOP_PAYLOAD` | - | ✅ | USB-specific waits require the USB transport. |
+| `BUTTON_DEF`, `WAIT_FOR_BUTTON_PRESS`, `ENABLE_BUTTON`, system LEDs | - | ✅ | Phone-side buttons and indicators. |
+| `GLOBE`, `SYSRQ`, `ALTCHAR`/`ALTSTRING`/`ALTCODE`, `DUCKY_LANG` | - | ✅ | Host support varies, `ALTCHAR` is host-dependent. |
+| `ATTACKMODE`, `ID`, `BT_ID`/`BLE_ID` | - | ◐ | HID, OFF, and private-image STORAGE work. `SERIAL`, `RNDIS`, and `ECM` tokens are accepted but stay HID. |
+| `EXFIL`, `EXFIL_DELAY` | - | ◐ | Writes to TapDucky's app-private loot file, no network exfiltration. |
+| `IF_DEFINED_TRUE` guard blocks | - | ✅ | Preprocess-time extension guards. |
+| Parameters `{{NAME}}` / `${NAME}` | - | - | TapDucky extension, resolved before execution. |
 
-LiteRT's unused Google Play AI-delivery dependency is excluded: TapDucky imports model files locally. Keep that exclusion when updating the native runtime. Single-target APKs restrict native dependencies to the requested Flutter ABI, so F-Droid does not advertise unsupported architectures.
+Legend: ✅ supported, ◐ supported with platform limits, - not part of that language version.
 
-Signing caveat: the published GitHub `v1.0.8` APK uses an Android Debug-named certificate (SHA-256 `bb1475ed0f2c4610df81d60d7c09f6afb1e229252fa95273b81e56386a53d892`). Migrating that signing identity requires an explicit upgrade plan; do not silently generate a new key. F-Droid installations use F-Droid's separate signing identity.
+**Transport note:** USB-only features are storage, attack modes, USB identity, and the USB readiness waits. Over Bluetooth LE, keyboard, mouse, consumer control, and host OS detection are available, USB storage commands have no effect.
 
-1. Download the latest APK from Releases:
+The exhaustive command, variable, and example reference is built into the app: **Settings > Library > DuckyScript reference**.
 
-  <a href="https://github.com/iodn/tap-ducky/releases" style="display:inline-flex;">
-    <img src="assets/images/get-it-on-github.png" alt="GitHub Releases" style="display:block; height:28px; width:auto;">
-  </a>
+### Keys, aliases, and explicit HID codes
 
-2. Install the application:
-   - Enable installation from unknown sources if needed.
-   - Grant root when prompted by your root manager.
+There are two ways to address a key:
 
-3. Launch and Configure:
-   - Open TapDucky.
-   - In Advanced Settings, choose/adjust HID profile (Keyboard/Mouse/Composite), VID/PID, and keyboard layout.
-   - Arm a session and run a test command from Execute.
+1. **By name**, with optional aliases. Key names are case-insensitive and ignore underscores during lookup, so `PAGEUP`, `PAGE_UP`, `DOWNARROW`, `DOWN_ARROW`, `NUM_LOCK`, and `CAPS_LOCK` all work. Modifier names do not ignore underscores: use `CTRL`, `RCTRL`, and so on.
+2. **By explicit HID usage code** with `KEYCODE`, `INJECT`, `KEY_DOWN`/`KEY_UP`, `MOD_DOWN`/`MOD_UP`, or `MOD_KEY_DOWN`/`MOD_KEY_UP`.
+
+An alias is not a separate feature: it is another spelling of the same named key. Explicit HID codes are the numeric path for usages that do not have a name in the table.
+
+| Named key | Accepted aliases |
+|---|---|
+| `ENTER` | - |
+| `ESCAPE` | `ESC` |
+| `BACKSPACE` | `BKSP` |
+| `DELETE` | `DEL` |
+| `INSERT` | `INS` |
+| `TAB`, `SPACE`, `HOME`, `END` | - |
+| `UP` | `UPARROW`, `UP_ARROW` |
+| `DOWN` | `DOWNARROW`, `DOWN_ARROW` |
+| `LEFT` | `LEFTARROW`, `LEFT_ARROW` |
+| `RIGHT` | `RIGHTARROW`, `RIGHT_ARROW` |
+| `PAGEUP` | `PAGE_UP` |
+| `PAGEDOWN` | `PAGE_DOWN` |
+| `PRINTSCREEN` | `PRINTSCRN`, `PRTSCN`, `PRINT_SCREEN` |
+| `PAUSE` | `BREAK` |
+| `CAPSLOCK` | `CAPS_LOCK` |
+| `NUMLOCK` | `NUM_LOCK` |
+| `SCROLLLOCK` | `SCROLL_LOCK` |
+| `MENU` | `APP` |
+| `F1`–`F24` | - |
+| `NUMPAD0`–`NUMPAD9` | `NUMPAD_0`–`NUMPAD_9`, `KP0`–`KP9` |
+| `NUMPAD_DIVIDE`, `NUMPAD_MULTIPLY`, `NUMPAD_MINUS`, `NUMPAD_PLUS`, `NUMPAD_ENTER`, `NUMPAD_PERIOD` | `KPSLASH`, `KPASTERISK`, `KPMINUS`, `KPPLUS`, `KPENTER`, `KPDOT` |
+| `A`–`Z`, `0`–`9` | Single characters map to their HID usages. |
+
+| Modifier | Aliases | Right-hand variant |
+|---|---|---|
+| `CTRL` | `CONTROL` | `RCTRL`, `RCONTROL` |
+| `SHIFT` | - | `RSHIFT` |
+| `ALT` | `OPTION` | `RALT` |
+| `GUI` | `WINDOWS`, `COMMAND`, `WIN` | `RGUI`, `RWINDOWS`, `RCOMMAND` |
+
+Combos can use spaces or a hyphen: `GUI r`, `CTRL ALT DEL`, `CTRL-A`. Held keys use `HOLD`/`RELEASE` or the numeric forms. Explicit HID examples:
+
+```text
+KEYCODE 0x04
+KEYCODE 0x0204
+KEY_DOWN 0x04
+KEY_UP 0x04
+MOD_DOWN 0x02
+MOD_UP 0x02
+MOD_KEY_DOWN 0x02 0x04
+MOD_KEY_UP 0x02 0x04
+```
+
+`KEYCODE 0x04` taps A. `KEYCODE 0x0204` packs left Shift in the high byte and A in the low byte, producing Shift+A. The remaining pairs hold and release a key, a modifier, and a modifier+key combination.
+
+Modifier mask bits: `0x01` left Ctrl, `0x02` left Shift, `0x04` left Alt, `0x08` left GUI, `0x10` right Ctrl, `0x20` right Shift, `0x40` right Alt, `0x80` right GUI.
+
+`MEDIA` accepts the DuckyScript 3.0 consumer names, including `POWER`, `REBOOT`, `SLEEP`, `LOGOFF`, `EXIT`, `HOME`, `BACK`, `FORWARD`, `REFRESH`, `SNAPSHOT`, `PLAY`, `PAUSE`, `STOP`, `PLAY_PAUSE` (`PLAYPAUSE`), `NEXT_TRACK`, `PREV_TRACK`, `EJECT`, `VOLUME_UP`, `VOLUME_DOWN`, `MUTE`, `FN`, `BRIGHT_UP`, and `BRIGHT_DOWN`. TapDucky also accepts `MEDIA_PLAYPAUSE`, `MEDIA_STOP`, `MEDIA_PREV`, `MEDIA_NEXT`, `MEDIA_VOLUMEUP`, `MEDIA_VOLUMEDOWN`, `MEDIA_MUTE`, and the short forms `VOLUMEUP` and `VOLUMEDOWN`.
+
+Pointer syntax:
+
+```text
+MOUSE CLICK LEFT 2
+MOUSE MOVE 40 -20 3
+MOUSE SCROLL DOWN 5
+MOUSE HOLD LEFT 20 10 3
+MOUSE DRAG LEFT 30 0 1
+```
+
+### Examples
+
+DuckyScript 1.0:
+
+```text
+REM Open Notepad and type a line
+DELAY 500
+GUI r
+DELAY 400
+STRINGLN notepad
+ENTER
+DELAY 600
+STRINGLN Hello from TapDucky
+```
+
+DuckyScript 3.0:
+
+```text
+REM Type three numbered lines
+VAR $count = 3
+WHILE $count > 0
+    STRINGLN Message $count
+    DELAY 250
+    $count = $count - 1
+END_WHILE
+```
+
+## Automation
+
+- **Scheduler** - run once at a date/time, on cold start, on foreground, or when a session is armed. Optional daily time window.
+- **Dial shortcuts** - `*#*#38250#*#*`, `*#*#38251#*#*`, `*#*#38252#*#*`, and `*#*#38253#*#*`. Each can run the last script or a bound payload, in the background with auto-arm.
+- **Hotkeys** - volume Up/Down double-tap, triple-tap, or long-press. Actions include arm/disarm the last session, arm/disarm USB, arm/disarm Bluetooth, stop execution, execute the most recent payload, and execute a bound payload.
+- **Notification triggers** - with notification access enabled, a notification containing `TDEU <payload name>` arms USB and runs that payload, `TDEB <payload name>` arms Bluetooth and does the same. Both codes are editable in **Settings > Advanced > Notification triggers**.
+
+Trigger settings live in **Settings > Advanced**. Command presets, dial shortcuts, hotkeys, and notification triggers are ordered the same way in the app.
 
 ## Usage
 
-### Running a Payload
-1. Create or import a payload (Payloads tab).
-2. Validate it and add parameters if needed.
-3. Go to Execute, select the payload, fill parameters, and Run.
-4. Check Logs and Execution History for results.
+- **Create or import a payload**: Payloads > new payload or GitHub Store. Add parameters if needed.
+- **Run it**: Execute > select payload > fill parameters > Run. Live output appears in the console and Logs.
+- **Schedule it**: Schedule > choose a trigger and payload.
+- **Configure HID**: Settings > Keyboard & USB for keyboard layout, USB controller, and USB identity, Settings > Bluetooth for the advertised name.
 
-### Scheduling a Payload
-1. Open Scheduler.
-2. Create a schedule, choose trigger (one‑time, cold start, foreground, armed).
-3. Optionally set a daily time window and parameter overrides.
-4. Save and ensure the schedule is enabled.
+## Device diagnostics
 
-### Import from GitHub Store
-1. Open Payloads Store.
-2. Manage sources (add `owner/repo` or full URL with branch/path).
-3. Preview files; TapDucky validates DuckyScript and can convert Digispark sketches.
-4. Import supported files directly to your payloads.
+The Device and session screens show root status, UDC list, gadget state, HID writer readiness, host connection, and the inferred host OS. USB detection uses passive enumeration evidence, Bluetooth LE uses the GATT client fingerprint. Ambiguous or unsupported cases fall back to the saved manual label or Unknown. Scripts read the active result through `$_OS` or the read-only `$_HOST_OS`.
+
+## Build from source
+
+```sh
+flutter pub get
+flutter build apk --release
+```
+
+Use `flutter build apk --debug` for a debug build. A rooted physical device is still required to exercise the USB gadget or BLE HID stack.
 
 ## Screenshots
 
+<p>
   <img width="180" height="400" alt="TapDucky app screenshot 1" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" />
   <img width="180" height="400" alt="TapDucky app screenshot 2" src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" />
   <img width="180" height="400" alt="TapDucky app screenshot 3" src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" />
@@ -329,30 +222,23 @@ Signing caveat: the published GitHub `v1.0.8` APK uses an Android Debug-named ce
   <img width="180" height="400" alt="TapDucky app screenshot 8" src="fastlane/metadata/android/en-US/images/phoneScreenshots/8.png" />
   <br><br><br>
   <img src="fastlane/metadata/android/en-US/images/featureGraphic.png" alt="TapDucky Banner App" style="display:block; height:260px; width:auto;">
-
+</p>
 
 ## Contributing
 
-Contributions are welcome! If you'd like to help improve TapDucky:
-1. Fork the repository.
-2. Create a new branch for your feature or bug fix.
-3. Submit a pull request with your proposed changes.
+Fork the repository, create a branch, and open a pull request with the change and a short description. Bug reports and feature requests belong in [Issues](https://github.com/iodn/tap-ducky/issues).
 
 ## License
 
-This project is licensed under the GNU GPLv3 License. See [LICENSE](LICENSE).
+GNU GPLv3. See [LICENSE](LICENSE).
 
-## Support
+## Related KaijinLab apps
 
-If you encounter any issues or have questions, please open an issue on the GitHub repository or contact the maintainer.
-
-## More Apps by KaijinLab!
-
-| App                                                               | What it does                                                                 |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| **[IR Blaster](https://github.com/iodn/android-ir-blaster)**      | Control and test infrared functionality for compatible devices.              |
-| **[USBDevInfo](https://github.com/iodn/android-usb-device-info)** | Inspect USB device details and behavior to understand what's connected.      |
-| **[GadgetFS](https://github.com/iodn/gadgetfs)**                   | Experiment with USB gadget functionality (hardware‑adjacent, low‑level).     |
-| **[TapDucky](https://github.com/iodn/tap-ducky)**                  | A security/testing tool for controlled keystroke injection workflows.        |
-| **[HIDWiggle](https://github.com/iodn/hid-wiggle)**                | A mouse jiggler built with USB gadget functionalities.                       |
-| **[AKTune](https://github.com/iodn/android-kernel-tweaker)**       | Adaptive Android kernel auto‑tuner for CPU/GPU/scheduler/memory/I/O.         |
+| App | Description |
+|---|---|
+| [IR Blaster](https://github.com/iodn/android-ir-blaster) | Test infrared hardware on compatible devices. |
+| [USBDevInfo](https://github.com/iodn/android-usb-device-info) | Inspect connected USB devices. |
+| [GadgetFS](https://github.com/iodn/gadgetfs) | Explore Android USB gadget functionality. |
+| [Hush](https://github.com/iodn/android-privacy-hush) | Android privacy control. |
+| [HIDWiggle](https://github.com/iodn/hid-wiggle) | USB gadget mouse jiggler. |
+| [AKTune](https://github.com/iodn/android-kernel-tweaker) | Android kernel auto-tuner. |

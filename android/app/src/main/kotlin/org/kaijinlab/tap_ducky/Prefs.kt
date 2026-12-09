@@ -59,6 +59,13 @@ class Prefs(context: Context) {
       sp.edit().putString(KEY_DESIRED_ROLE, value).apply()
     }
 
+  /** Name advertised over Bluetooth LE; null uses the built-in default. */
+  var bleAdvertisedName: String?
+    get() = sp.getString(KEY_BLE_ADVERTISED_NAME, null)
+    set(value) {
+      sp.edit().putString(KEY_BLE_ADVERTISED_NAME, value).apply()
+    }
+
   /** Version of the prepared HID layout. Older layouts must be re-prepared. */
   var preparedVersion: Int
     get() = sp.getInt(KEY_PREPARED_VERSION, 0)
@@ -360,6 +367,7 @@ class Prefs(context: Context) {
     private const val KEY_ACTIVE_MEDIA_DEV = "active_media_dev"
     private const val KEY_ARMED = "armed"
     private const val KEY_DESIRED_ROLE = "desired_role"
+    private const val KEY_BLE_ADVERTISED_NAME = "ble_advertised_name"
     private const val KEY_PREPARED_VERSION = "prepared_version"
     private const val KEY_PREV_SYS_USB_CONFIG = "prev_sys_usb_config"
     private const val KEY_PREV_SYS_USB_STATE = "prev_sys_usb_state"

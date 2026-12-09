@@ -7,9 +7,10 @@ import '../../data/models/app_settings.dart';
 import '../../data/models/host_os.dart';
 import '../providers.dart';
 
-final appSettingsControllerProvider = AsyncNotifierProvider<AppSettingsController, AppSettings>(
-  AppSettingsController.new,
-);
+final appSettingsControllerProvider =
+    AsyncNotifierProvider<AppSettingsController, AppSettings>(
+      AppSettingsController.new,
+    );
 
 class AppSettingsController extends AsyncNotifier<AppSettings> {
   Future<void> _executionUpdates = Future.value();
@@ -30,25 +31,32 @@ class AppSettingsController extends AsyncNotifier<AppSettings> {
   }
 
   Future<void> setEnableLogging(bool v) async {
-    final s = (state.value ?? AppSettings.defaults()).copyWith(enableLogging: v);
+    final s = (state.value ?? AppSettings.defaults()).copyWith(
+      enableLogging: v,
+    );
     await _save(s);
   }
 
   Future<void> setDelayMultiplier(double v) async {
-    final s = (state.value ?? AppSettings.defaults()).copyWith(delayMultiplier: v.clamp(0.1, 4.0));
+    final s = (state.value ?? AppSettings.defaults()).copyWith(
+      delayMultiplier: v.clamp(0.1, 4.0),
+    );
     await _save(s);
   }
 
   Future<void> setTypingSpeedFactor(double v) async {
     final clamped = v.clamp(0.1, 10.0);
     await _updateExecutionSetting(
-      () => ref.read(platformGadgetServiceProvider).setTypingSpeedFactor(clamped),
+      () =>
+          ref.read(platformGadgetServiceProvider).setTypingSpeedFactor(clamped),
       (settings) => settings.copyWith(typingSpeedFactor: clamped),
     );
   }
 
   Future<void> setRandomizeTiming(bool v) async {
-    final s = (state.value ?? AppSettings.defaults()).copyWith(randomizeTiming: v);
+    final s = (state.value ?? AppSettings.defaults()).copyWith(
+      randomizeTiming: v,
+    );
     await _save(s);
   }
 
@@ -60,38 +68,62 @@ class AppSettingsController extends AsyncNotifier<AppSettings> {
   }
 
   Future<void> setHiddenExecution(bool v) async {
-    final s = (state.value ?? AppSettings.defaults()).copyWith(hiddenExecution: v);
+    final s = (state.value ?? AppSettings.defaults()).copyWith(
+      hiddenExecution: v,
+    );
     await _save(s);
   }
 
   Future<void> setManualHostOs(HostOs? os) async {
-    final s = (state.value ?? AppSettings.defaults()).copyWith(manualHostOs: os);
+    final s = (state.value ?? AppSettings.defaults()).copyWith(
+      manualHostOs: os,
+    );
+    await _save(s);
+  }
+
+  Future<void> setBleAdvertisedName(String raw) async {
+    final normalized = AppSettings.normalizeBleAdvertisedName(raw);
+    await ref
+        .read(platformGadgetServiceProvider)
+        .setBleAdvertisedName(normalized);
+    final s = (state.value ?? AppSettings.defaults()).copyWith(
+      bleAdvertisedName: normalized,
+    );
     await _save(s);
   }
 
   Future<void> setShowPowerUserHints(bool v) async {
-    final s = (state.value ?? AppSettings.defaults()).copyWith(showPowerUserHints: v);
+    final s = (state.value ?? AppSettings.defaults()).copyWith(
+      showPowerUserHints: v,
+    );
     await _save(s);
   }
 
   Future<void> setLastProfileType(String profileType) async {
-    final s = (state.value ?? AppSettings.defaults()).copyWith(lastProfileType: profileType);
+    final s = (state.value ?? AppSettings.defaults()).copyWith(
+      lastProfileType: profileType,
+    );
     await _save(s);
   }
 
   Future<void> setHidGraceWindowMs(int ms) async {
     final clamped = ms.clamp(0, 5000);
     await _updateExecutionSetting(
-      () => ref.read(platformGadgetServiceProvider).setHidGraceWindowMs(clamped),
+      () =>
+          ref.read(platformGadgetServiceProvider).setHidGraceWindowMs(clamped),
       (settings) => settings.copyWith(hidGraceWindowMs: clamped),
     );
   }
 
   Future<void> setUnicodeFallbackMode(String mode) async {
     final normalized = mode.trim().toLowerCase();
-    final safe = (normalized == 'skip' || normalized == 'warn' || normalized == 'ascii') ? normalized : 'warn';
+    final safe =
+        (normalized == 'skip' || normalized == 'warn' || normalized == 'ascii')
+        ? normalized
+        : 'warn';
     await _updateExecutionSetting(
-      () => ref.read(platformGadgetServiceProvider).setUnicodeFallbackMode(safe),
+      () =>
+          ref.read(platformGadgetServiceProvider).setUnicodeFallbackMode(safe),
       (settings) => settings.copyWith(unicodeFallbackMode: safe),
     );
   }
@@ -106,15 +138,17 @@ class AppSettingsController extends AsyncNotifier<AppSettings> {
   Future<void> resetExecutionDefaults() => _queueExecutionUpdate(() async {
     final defaults = AppSettings.defaults();
     await _resetExecutionSettings(defaults);
-    await _save((state.value ?? defaults).copyWith(
-      enableLogging: defaults.enableLogging,
-      delayMultiplier: defaults.delayMultiplier,
-      typingSpeedFactor: defaults.typingSpeedFactor,
-      hidGraceWindowMs: defaults.hidGraceWindowMs,
-      unicodeFallbackMode: defaults.unicodeFallbackMode,
-      riskyFastMode: defaults.riskyFastMode,
-      keepScreenOn: defaults.keepScreenOn,
-    ));
+    await _save(
+      (state.value ?? defaults).copyWith(
+        enableLogging: defaults.enableLogging,
+        delayMultiplier: defaults.delayMultiplier,
+        typingSpeedFactor: defaults.typingSpeedFactor,
+        hidGraceWindowMs: defaults.hidGraceWindowMs,
+        unicodeFallbackMode: defaults.unicodeFallbackMode,
+        riskyFastMode: defaults.riskyFastMode,
+        keepScreenOn: defaults.keepScreenOn,
+      ),
+    );
   });
 
   Future<void> resetAllToDefaults() => _queueExecutionUpdate(() async {
@@ -124,15 +158,46 @@ class AppSettingsController extends AsyncNotifier<AppSettings> {
     await _save(defaults);
   });
 
+  Future<void> setNotificationTriggerEnabled(bool enabled) async {
+    final current = state.value ?? AppSettings.defaults();
+    if (current.notificationTriggerEnabled == enabled) return;
+    await _save(current.copyWith(notificationTriggerEnabled: enabled));
+  }
+
+  Future<void> setNotificationTriggerUsbCode(String raw) async {
+    final current = state.value ?? AppSettings.defaults();
+    final normalized = AppSettings.normalizeNotificationTriggerCode(
+      raw,
+      AppSettings.defaultNotificationTriggerUsbCode,
+    );
+    if (current.notificationTriggerUsbCode == normalized) return;
+    await _save(current.copyWith(notificationTriggerUsbCode: normalized));
+  }
+
+  Future<void> setNotificationTriggerBleCode(String raw) async {
+    final current = state.value ?? AppSettings.defaults();
+    final normalized = AppSettings.normalizeNotificationTriggerCode(
+      raw,
+      AppSettings.defaultNotificationTriggerBleCode,
+    );
+    if (current.notificationTriggerBleCode == normalized) return;
+    await _save(current.copyWith(notificationTriggerBleCode: normalized));
+  }
+
   Future<void> setDialShortcuts(List<DialShortcutBinding> bindings) async {
-    final s = (state.value ?? AppSettings.defaults()).copyWith(dialShortcuts: bindings);
+    final s = (state.value ?? AppSettings.defaults()).copyWith(
+      dialShortcuts: bindings,
+    );
     await _applyDialShortcutBindings(bindings);
     await _save(s);
   }
 
   Future<void> _queueExecutionUpdate(Future<void> Function() update) {
     final pending = _executionUpdates.then((_) => update());
-    _executionUpdates = pending.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    _executionUpdates = pending.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
     return pending;
   }
 
@@ -171,12 +236,15 @@ class AppSettingsController extends AsyncNotifier<AppSettings> {
         await apply();
       } catch (error) {
         if (!bestEffort) rethrow;
-        if (kDebugMode) debugPrint('Could not sync an execution setting: $error');
+        if (kDebugMode)
+          debugPrint('Could not sync an execution setting: $error');
       }
     }
   }
 
-  Future<void> _applyDialShortcutBindings(List<DialShortcutBinding> bindings) async {
+  Future<void> _applyDialShortcutBindings(
+    List<DialShortcutBinding> bindings,
+  ) async {
     try {
       final service = ref.read(platformGadgetServiceProvider);
       await service.setDialShortcutBindings(bindings: bindings);

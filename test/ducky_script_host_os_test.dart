@@ -24,7 +24,7 @@ DELAY 20
     const writable = DuckyScriptValidator.writableHak5Variables;
     const unavailable = DuckyScriptValidator.unsupportedHak5Variables;
     final names = {...readOnly, ...writable, ...unavailable};
-    expect(names.length, 48);
+    expect(names.length, 49);
     expect(readOnly.length + writable.length + unavailable.length, names.length);
     for (final name in names) {
       final read = validator.validate('VAR \$probe = $name');

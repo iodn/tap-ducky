@@ -1,13 +1,16 @@
 import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
 import '../app/router.dart';
 import '../data/models/payload.dart';
 import '../data/services/hardware_keys_service.dart';
 import '../features/settings/app_updates_screen.dart';
 import '../state/controllers/advanced_settings_controller.dart';
+import '../state/controllers/app_settings_controller.dart';
 import '../state/controllers/execution_controller.dart';
 import '../state/controllers/hid_status_controller.dart';
 import '../state/controllers/payloads_controller.dart';
@@ -31,7 +34,8 @@ class _TapState {
   Timer? timer;
 }
 
-class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver {
+class _AppShellState extends ConsumerState<AppShell>
+    with WidgetsBindingObserver {
   StreamSubscription<HardwareKeyEvent>? _keysSub;
   bool _isForeground = true;
 
@@ -72,8 +76,11 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
 
   Future<void> _openUpdateNotification() async {
     try {
-      final requested = await appUpdatesChannel.invokeMethod<bool>('takeNavigation');
-      if (requested == true && mounted) context.go(const AppUpdatesRoute().location);
+      final requested = await appUpdatesChannel.invokeMethod<bool>(
+        'takeNavigation',
+      );
+      if (requested == true && mounted)
+        context.go(const AppUpdatesRoute().location);
     } on MissingPluginException {
       // Android-only integration.
     }
@@ -85,7 +92,9 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
       _isForeground = true;
       ref.read(appForegroundProvider.notifier).set(true);
       ref.read(schedulerControllerProvider.notifier).onAppResumed();
-    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive || state == AppLifecycleState.detached) {
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
       _isForeground = false;
       ref.read(appForegroundProvider.notifier).set(false);
     }
@@ -105,7 +114,9 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
 
     if (!e.isUp) return;
 
-    final down = _downAtMs.remove(e.keyCode) ?? (e.downTimeMs != 0 ? e.downTimeMs : e.eventTimeMs);
+    final down =
+        _downAtMs.remove(e.keyCode) ??
+        (e.downTimeMs != 0 ? e.downTimeMs : e.eventTimeMs);
     final duration = (e.eventTimeMs - down).abs();
 
     if (duration >= _longPressMinMs) {
@@ -155,7 +166,10 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     s?.timer?.cancel();
   }
 
-  bool _tryEmergencyPanicByVolumeCombo(HardwareKeyEvent e, int releasedKeyHeldMs) {
+  bool _tryEmergencyPanicByVolumeCombo(
+    HardwareKeyEvent e,
+    int releasedKeyHeldMs,
+  ) {
     final exec = ref.read(executionControllerProvider);
     if (!exec.isRunning) return false;
     if (e.keyCode != 24 && e.keyCode != 25) return false;
@@ -186,7 +200,14 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     if (settings == null) return;
 
     final hotkeys = settings.hotkeys;
-    final order = <String>['stop_execution', 'arm_toggle', 'execute_recent', 'execute_selected'];
+    final order = <String>[
+      'stop_execution',
+      'arm_toggle',
+      'arm_toggle_usb',
+      'arm_toggle_ble',
+      'execute_recent',
+      'execute_selected',
+    ];
 
     for (final action in order) {
       final binding = hotkeys[action] ?? '';
@@ -210,16 +231,25 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     final g = gestureToken.toLowerCase();
 
     bool hasAll(List<String> tokens) => tokens.every((t) => b.contains(t));
-    bool isDouble() => b.contains('double') || b.contains('2x') || b.contains('twice');
-    bool isTriple() => b.contains('triple') || b.contains('3x') || b.contains('thrice');
-    bool isLong() => b.contains('long') || b.contains('hold') || b.contains('press');
+    bool isDouble() =>
+        b.contains('double') || b.contains('2x') || b.contains('twice');
+    bool isTriple() =>
+        b.contains('triple') || b.contains('3x') || b.contains('thrice');
+    bool isLong() =>
+        b.contains('long') || b.contains('hold') || b.contains('press');
 
-    if (g == 'volume_up_double_tap') return hasAll(['volume', 'up']) && isDouble();
-    if (g == 'volume_down_double_tap') return hasAll(['volume', 'down']) && isDouble();
-    if (g == 'volume_up_triple_tap') return hasAll(['volume', 'up']) && isTriple();
-    if (g == 'volume_down_triple_tap') return hasAll(['volume', 'down']) && isTriple();
-    if (g == 'volume_up_long_press') return hasAll(['volume', 'up']) && isLong();
-    if (g == 'volume_down_long_press') return hasAll(['volume', 'down']) && isLong();
+    if (g == 'volume_up_double_tap')
+      return hasAll(['volume', 'up']) && isDouble();
+    if (g == 'volume_down_double_tap')
+      return hasAll(['volume', 'down']) && isDouble();
+    if (g == 'volume_up_triple_tap')
+      return hasAll(['volume', 'up']) && isTriple();
+    if (g == 'volume_down_triple_tap')
+      return hasAll(['volume', 'down']) && isTriple();
+    if (g == 'volume_up_long_press')
+      return hasAll(['volume', 'up']) && isLong();
+    if (g == 'volume_down_long_press')
+      return hasAll(['volume', 'down']) && isLong();
 
     return false;
   }
@@ -228,6 +258,16 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     switch (action) {
       case 'arm_toggle':
         ref.read(hidStatusControllerProvider.notifier).toggleSessionArmed();
+        return;
+      case 'arm_toggle_usb':
+        await ref
+            .read(hidStatusControllerProvider.notifier)
+            .toggleUsbSessionArmed();
+        return;
+      case 'arm_toggle_ble':
+        await ref
+            .read(hidStatusControllerProvider.notifier)
+            .toggleBleSessionArmed();
         return;
       case 'stop_execution':
         await ref.read(executionControllerProvider.notifier).stop();
@@ -244,8 +284,21 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
   Future<bool> _ensureArmed() async {
     final hid = ref.read(hidStatusControllerProvider);
     if (hid.sessionArmed) return true;
+    final lastType = ref
+        .read(appSettingsControllerProvider)
+        .value
+        ?.lastProfileType
+        ?.toLowerCase();
+    final controller = ref.read(hidStatusControllerProvider.notifier);
     try {
-      await ref.read(hidStatusControllerProvider.notifier).activateComposite();
+      if (lastType == 'bluetooth' ||
+          lastType == 'bluetoothle' ||
+          lastType == 'ble' ||
+          lastType == 'ble_hid') {
+        await controller.activateBle();
+      } else {
+        await controller.activateComposite();
+      }
     } catch (_) {}
     return ref.read(hidStatusControllerProvider).sessionArmed;
   }
@@ -278,14 +331,41 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     if (payloads == null || payloads.isEmpty) return;
 
     final selectedId = ref.read(selectedPayloadIdProvider);
-    final payload = selectedId != null ? _findPayloadById(payloads, selectedId) : payloads.first;
-    if (payload == null) return;
+    final boundId =
+        ref
+            .read(advancedSettingsControllerProvider)
+            .value
+            ?.executeSelectedPayloadId
+            .trim() ??
+        '';
+    Payload? payload;
+    if (boundId.isNotEmpty) {
+      payload = _findPayloadById(payloads, boundId);
+      if (payload == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'The payload assigned to this hotkey is no longer available.',
+            ),
+            duration: Duration(seconds: 3),
+          ),
+        );
+        return;
+      }
+    } else {
+      payload = selectedId != null
+          ? _findPayloadById(payloads, selectedId)
+          : null;
+    }
+    payload ??= payloads.first;
 
     final params = _defaultParamsOrNull(payload);
     if (params == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Selected payload requires parameters. Open Execute to configure and run.'),
+          content: Text(
+            'Selected payload requires parameters. Open Execute to configure and run.',
+          ),
           duration: Duration(seconds: 2),
         ),
       );
@@ -294,7 +374,9 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     }
 
     await _ensureArmed();
-    await ref.read(executionControllerProvider.notifier).runPayload(payload, params);
+    await ref
+        .read(executionControllerProvider.notifier)
+        .runPayload(payload, params);
   }
 
   Future<void> _executeMostRecentPayload() async {
@@ -314,7 +396,9 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     } catch (_) {}
 
     final selectedId = ref.read(selectedPayloadIdProvider);
-    final candidateId = (lastId != null && lastId.trim().isNotEmpty) ? lastId : selectedId;
+    final candidateId = (lastId != null && lastId.trim().isNotEmpty)
+        ? lastId
+        : selectedId;
 
     Payload? payload;
     if (candidateId != null) {
@@ -326,7 +410,9 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     if (params == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Most recent payload requires parameters. Open Execute to configure and run.'),
+          content: Text(
+            'Most recent payload requires parameters. Open Execute to configure and run.',
+          ),
           duration: Duration(seconds: 2),
         ),
       );
@@ -335,7 +421,9 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     }
 
     await _ensureArmed();
-    await ref.read(executionControllerProvider.notifier).runPayload(payload, params);
+    await ref
+        .read(executionControllerProvider.notifier)
+        .runPayload(payload, params);
   }
 
   @override
@@ -355,7 +443,9 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
               selectedIndex: index,
               onDestinationSelected: (i) {
                 // Pop imperative settings pages, including when reselecting Settings.
-                widget.navigatorKey.currentState?.popUntil((route) => route.settings is Page);
+                widget.navigatorKey.currentState?.popUntil(
+                  (route) => route.settings is Page,
+                );
                 switch (i) {
                   case 0:
                     context.go(const DashboardRoute().location);

@@ -2403,8 +2403,12 @@ class DuckyScriptExecutor(
         // The reference OS detection extension re-enumerates the gadget before
         // it reads the host's probe traffic. Do the same so a payload that
         // calls DETECT_OS() on an already-warm link still gets a fresh
-        // classification instead of a stale or UNKNOWN result.
-        if (manager.getStatusSnapshot().hostOsDetectionAvailable) {
+        // classification instead of a stale or UNKNOWN result. Over Bluetooth
+        // the link must stay up: the classifier fingerprints the GATT client
+        // that is already connected, so ATTACKMODE OFF/HID is not used.
+        if (!manager.isBleTransportActive() &&
+          manager.getStatusSnapshot().hostOsDetectionAvailable
+        ) {
           try {
             if (manager.setAttackModeDetached(true)) {
               sleepMsCancellable(800L, "Re-enumerating USB for OS detection")
@@ -2809,7 +2813,11 @@ class DuckyScriptExecutor(
 
       CommandType.ATTACKMODE -> {
         val spec = parseAttackModeSpec(cmd.args, cmd.lineNumber)
-        if (spec.wantOff) {
+        if (manager.isBleTransportActive()) {
+          if (!manager.applyBleAttackMode(spec)) {
+            throw IllegalStateException("ATTACKMODE failed")
+          }
+        } else if (spec.wantOff) {
           if (!manager.setAttackModeDetached(true)) {
             throw IllegalStateException("ATTACKMODE OFF failed")
           }

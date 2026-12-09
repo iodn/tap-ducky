@@ -12,10 +12,11 @@ import '../../state/controllers/app_settings_controller.dart';
 import '../../state/controllers/dynamic_color_controller.dart';
 import '../../state/controllers/hid_status_controller.dart';
 import '../../state/controllers/storage_loot_controller.dart';
-import '../../widgets/arm_profile_sheet.dart';
 import '../../widgets/configuration_page.dart';
 import 'about_screen.dart';
+import 'bluetooth_settings.dart';
 import 'script_reference_screen.dart';
+import 'usb_hid_settings.dart';
 import 'widgets/donation_sheet.dart';
 import 'widgets/section_card.dart';
 import 'widgets/dynamic_colors_tile.dart';
@@ -238,12 +239,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         'hid',
         'gadget',
         'root',
-        'session',
-        'arm',
-        'profile',
         'keyboard',
+        'layout',
+        'controller',
+        'udc',
+        'identity',
+        'vid',
+        'pid',
+        'product',
+        'manufacturer',
       ],
       builder: _usbPage,
+    );
+    final bluetooth = _SettingsDestination(
+      icon: Icons.bluetooth,
+      title: 'Bluetooth device',
+      subtitle: s == null
+          ? 'Advertised name'
+          : 'Advertised as ${s.bleAdvertisedName}',
+      keywords: const [
+        'bluetooth',
+        'ble',
+        'name',
+        'advertise',
+        'advertising',
+        'pair',
+        'pairing',
+        'device',
+      ],
+      builder: _bluetoothPage,
     );
     final storage = _SettingsDestination(
       icon: Icons.sd_storage_outlined,
@@ -266,17 +290,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final advanced = _SettingsDestination(
       icon: Icons.tune,
       title: 'Advanced',
-      subtitle: 'Keyboard layout, USB, and shortcuts',
+      subtitle: 'Presets, hotkeys, and dial shortcuts',
       keywords: const [
         'advanced',
-        'vid',
-        'pid',
-        'usb id reference',
-        'profile',
         'hotkey',
         'preset',
-        'layout',
-        'usb',
+        'dial',
+        'shortcut',
       ],
       onTap: (context) =>
           context.push(const AdvancedSettingsRoute().location),
@@ -291,8 +311,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final scriptReference = _SettingsDestination(
       icon: Icons.menu_book_outlined,
       title: 'DuckyScript reference',
-      subtitle: 'Offline commands, syntax, and variables',
-      keywords: const ['script', 'syntax', 'commands', 'variables', 'offline'],
+      subtitle: 'DuckyScript 3.0 commands and variables',
+      keywords: const [
+        'script',
+        'syntax',
+        'commands',
+        'variables',
+        'offline',
+        'duckyscript',
+        'ds3',
+        '3.0',
+        'reference',
+      ],
       onTap: (context) => showConfigurationPage<void>(
         context,
         (_) => const ScriptReferenceScreen(),
@@ -342,7 +372,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         if (model == null || model.state != 'unsupported') aiDraft,
       ]),
       _SettingsGroup('Keyboard & USB', [execution, usb, storage, advanced]),
-      _SettingsGroup('Library', [store, scriptReference]),
+      _SettingsGroup('Bluetooth', [bluetooth]),
+      _SettingsGroup('Library', [scriptReference, store]),
       _SettingsGroup('About & Support', [updates, about, support, reset]),
     ];
   }
@@ -379,32 +410,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Widget _usbPage(BuildContext context, WidgetRef ref) {
-    final hid = ref.watch(hidStatusControllerProvider);
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Card(
-          child: Column(
-            children: [
-              ListTile(
-                leading: Icon(hid.sessionArmed ? Icons.lock_open : Icons.lock_outline),
-                title: Text(hid.sessionArmed ? 'Disarm session' : 'Arm session'),
-                subtitle: hid.usbRestoring ? Text(hid.message ?? 'Restoring USB…') : null,
-                enabled: hid.rootAvailable && hid.hidSupported && !hid.usbRestoring,
-                onTap: () => toggleUsbSession(context, ref),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.phone_android),
-                title: const Text('Device diagnostics'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push(const DeviceRoute().location),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
+    return const UsbHidSettings();
+  }
+
+  Widget _bluetoothPage(BuildContext context, WidgetRef ref) {
+    return const BluetoothSettings();
   }
 
   Widget _storagePage(BuildContext context, WidgetRef ref) {

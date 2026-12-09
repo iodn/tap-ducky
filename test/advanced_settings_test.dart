@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tap_ducky/data/models/advanced_settings.dart';
 import 'package:tap_ducky/data/services/platform_gadget_service.dart';
 import 'package:tap_ducky/state/controllers/advanced_settings_controller.dart';
+import 'package:tap_ducky/state/controllers/hid_status_controller.dart';
 import 'package:tap_ducky/state/providers.dart';
 
 class _LayoutBackend extends PlatformGadgetService {
@@ -17,18 +18,45 @@ class _LayoutBackend extends PlatformGadgetService {
   }
 }
 
+class _IdentityBackend extends PlatformGadgetService {
+  GadgetProfile? activated;
+  final activatedProfiles = <GadgetProfile>[];
+
+  @override
+  Stream<Map<String, dynamic>> get statusStream => const Stream.empty();
+
+  @override
+  Future<GadgetStatus> getStatus() async => const GadgetStatus(
+    rootAvailable: true,
+    supportAvailable: true,
+    deviceConnected: false,
+    isActive: false,
+    state: 'IDLE',
+  );
+
+  @override
+  Future<void> activateProfile(GadgetProfile profile) async {
+    activated = profile;
+    activatedProfiles.add(profile);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('keyboard layout is saved only after Android applies it', () async {
     SharedPreferences.setMockInitialValues({});
     final backend = _LayoutBackend();
-    final container = ProviderContainer.test(overrides: [
-      platformGadgetServiceProvider.overrideWithValue(backend),
-    ]);
+    final container = ProviderContainer.test(
+      overrides: [platformGadgetServiceProvider.overrideWithValue(backend)],
+    );
     await container.read(advancedSettingsControllerProvider.future);
-    final controller = container.read(advancedSettingsControllerProvider.notifier);
-    final repository = await container.read(advancedSettingsRepositoryProvider.future);
+    final controller = container.read(
+      advancedSettingsControllerProvider.notifier,
+    );
+    final repository = await container.read(
+      advancedSettingsRepositoryProvider.future,
+    );
 
     await controller.setKeyboardLayout('French');
     expect(repository.load().keyboardLayoutId, 'fr');
@@ -37,6 +65,57 @@ void main() {
     await controller.resetToDefaults();
     expect(repository.load().keyboardLayoutId, 'us');
     expect(backend.appliedLayouts, [10, 14, 0]);
+  });
+
+  test('USB identity is saved, applied to USB profiles, and reset', () async {
+    SharedPreferences.setMockInitialValues({});
+    final backend = _IdentityBackend();
+    final container = ProviderContainer.test(
+      overrides: [platformGadgetServiceProvider.overrideWithValue(backend)],
+    );
+    await container.read(advancedSettingsControllerProvider.future);
+    final controller = container.read(
+      advancedSettingsControllerProvider.notifier,
+    );
+    final repository = await container.read(
+      advancedSettingsRepositoryProvider.future,
+    );
+    final hid = container.read(hidStatusControllerProvider.notifier);
+
+    await hid.activateComposite();
+    expect(backend.activated?.vendorId, 0x1d6b);
+    expect(backend.activated?.productId, 0x0104);
+    expect(backend.activated?.manufacturer, 'TapDucky');
+    expect(backend.activated?.product, 'TapDucky Composite');
+
+    await controller.applyUsbIdentity(
+      vid: '0x1234',
+      pid: '0xABCD',
+      manufacturer: 'Sample',
+      product: 'USB Adapter',
+    );
+    final saved = repository.load();
+    expect(saved.defaultVid, '0x1234');
+    expect(saved.defaultPid, '0xABCD');
+    expect(saved.defaultManufacturer, 'Sample');
+    expect(saved.defaultProduct, 'USB Adapter');
+
+    await hid.activateComposite();
+    expect(backend.activated?.vendorId, 0x1234);
+    expect(backend.activated?.productId, 0xabcd);
+    expect(backend.activated?.manufacturer, 'Sample');
+    expect(backend.activated?.product, 'USB Adapter');
+
+    await controller.resetUsbIdentity();
+    final reset = repository.load();
+    expect(reset.defaultVid, '0x1D6B');
+    expect(reset.defaultPid, '0x0104');
+    expect(reset.defaultManufacturer, isEmpty);
+    expect(reset.defaultProduct, isEmpty);
+
+    await hid.activateComposite();
+    expect(backend.activated?.manufacturer, 'TapDucky');
+    expect(backend.activated?.product, 'TapDucky Composite');
   });
 
   test('keyboard layout backend ids match native layout ids', () {
@@ -100,5 +179,54 @@ void main() {
         reason: entry.key,
       );
     }
+  });
+
+  test('execute selected payload binding round-trips', () {
+    final settings = AdvancedSettings.defaults().copyWith(
+      executeSelectedPayloadId: 'payload-7',
+    );
+    expect(settings.toJson()['executeSelectedPayloadId'], 'payload-7');
+    expect(
+      AdvancedSettings.fromJson(settings.toJson()).executeSelectedPayloadId,
+      'payload-7',
+    );
+    expect(AdvancedSettings.fromJson({}).executeSelectedPayloadId, isEmpty);
+  });
+
+  test('execute selected payload binding is saved and cleared', () async {
+    SharedPreferences.setMockInitialValues({});
+    final container = ProviderContainer.test();
+    await container.read(advancedSettingsControllerProvider.future);
+    final controller = container.read(
+      advancedSettingsControllerProvider.notifier,
+    );
+    final repository = await container.read(
+      advancedSettingsRepositoryProvider.future,
+    );
+
+    await controller.setExecuteSelectedPayloadId('payload-7');
+    expect(repository.load().executeSelectedPayloadId, 'payload-7');
+
+    await controller.setExecuteSelectedPayloadId('');
+    expect(repository.load().executeSelectedPayloadId, isEmpty);
+  });
+
+  test('USB and Bluetooth arm toggles have independent hotkeys', () async {
+    SharedPreferences.setMockInitialValues({});
+    final container = ProviderContainer.test();
+    await container.read(advancedSettingsControllerProvider.future);
+    final controller = container.read(
+      advancedSettingsControllerProvider.notifier,
+    );
+    final repository = await container.read(
+      advancedSettingsRepositoryProvider.future,
+    );
+
+    await controller.setHotkey('arm_toggle_usb', 'Volume Up (double-tap)');
+    await controller.setHotkey('arm_toggle_ble', 'Volume Down (double-tap)');
+
+    final saved = repository.load();
+    expect(saved.hotkeys['arm_toggle_usb'], 'Volume Up (double-tap)');
+    expect(saved.hotkeys['arm_toggle_ble'], 'Volume Down (double-tap)');
   });
 }

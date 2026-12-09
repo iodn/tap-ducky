@@ -34,20 +34,21 @@ class GadgetForegroundService : Service() {
         if (intent?.action == ACTION_EXECUTE_SCRIPT) {
             val script = intent.getStringExtra(EXTRA_SCRIPT) ?: ""
             val delayMultiplier = intent.getDoubleExtra(EXTRA_DELAY_MULTIPLIER, 1.0)
+            val requestedProfileType = intent.getStringExtra(EXTRA_PROFILE_TYPE)
             if (script.isNotBlank()) {
                 execExecutor.execute {
                     try {
                         val prefs = Prefs(applicationContext)
                         val backend = BackendProvider.get(applicationContext)
-                        ensureArmed(backend.manager, prefs)
+                        ensureArmed(backend.manager, prefs, requestedProfileType)
                         backend.manager.executeDuckyScript(
                             script = script,
                             delayMultiplier = delayMultiplier,
-                            executionId = "dial_${System.currentTimeMillis()}"
+                            executionId = "background_${System.currentTimeMillis()}"
                         )
                     } catch (t: Throwable) {
                         BackendProvider.get(applicationContext).logBus
-                            .logError("dial", "Dial shortcut failed: ${t.message ?: t}")
+                            .logError("script", "Background script failed: ${t.message ?: t}")
                     }
                 }
             }
@@ -55,16 +56,33 @@ class GadgetForegroundService : Service() {
         return START_STICKY
     }
 
-    private fun ensureArmed(manager: GadgetManager, prefs: Prefs) {
+    private fun ensureArmed(
+        manager: GadgetManager,
+        prefs: Prefs,
+        requestedProfileType: String?,
+    ) {
         val status = manager.getStatusSnapshot()
-        if (status.isActive && status.gadgetBound) return
+        if (requestedProfileType != null) {
+            val wantBle = requestedProfileType.equals("ble", ignoreCase = true)
+            val activeBle = status.transport == "ble" || status.activeRoleType == "ble_hid"
+            if (status.isActive) {
+                if (wantBle == activeBle) return
+                manager.deactivate()
+            }
+            manager.activate(buildProfile(if (wantBle) "ble_hid" else "composite"))
+            return
+        }
 
+        if (status.isActive && status.gadgetBound) return
         val roleType = prefs.activeRoleType?.takeIf { it.isNotBlank() }
             ?: readLastProfileType()
             ?: "composite"
+        manager.activate(buildProfile(roleType))
+    }
 
+    private fun buildProfile(roleType: String): Map<String, Any> {
         val (vid, pid) = readDefaultVidPid()
-        val profile = mapOf(
+        return mapOf(
             "id" to "${roleType}_${System.currentTimeMillis()}",
             "name" to "TapDucky ${roleType.replaceFirstChar { it.uppercase() }}",
             "roleType" to roleType,
@@ -73,7 +91,6 @@ class GadgetForegroundService : Service() {
             "manufacturer" to "KaijinLab",
             "product" to "TapDucky",
         )
-        manager.activate(profile)
     }
 
     private fun readDefaultVidPid(): Pair<Int, Int> {
@@ -94,9 +111,19 @@ class GadgetForegroundService : Service() {
             val sp = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
             val raw = sp.getString("flutter.tapducky.settings.v1", null) ?: return null
             val json = JSONObject(raw)
-            json.optString("lastProfileType", "").takeIf { it.isNotBlank() }
+            mapProfileType(json.optString("lastProfileType", ""))
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    private fun mapProfileType(raw: String): String? {
+        return when (raw.trim().lowercase()) {
+            "bluetooth", "bluetoothle", "bluetooth le", "ble", "ble_hid" -> "ble_hid"
+            "keyboard", "kbd" -> "keyboard"
+            "mouse" -> "mouse"
+            "composite", "usb", "" -> "composite"
+            else -> raw.trim().takeIf { it.isNotBlank() } ?: "composite"
         }
     }
 
@@ -135,7 +162,7 @@ class GadgetForegroundService : Service() {
         builder
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
-            .setContentText("USB gadget is active. Tap to open TapDucky.")
+            .setContentText("Gadget session is active. Tap to open TapDucky.")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
 
@@ -162,7 +189,7 @@ class GadgetForegroundService : Service() {
                     "GadgetFS",
                     NotificationManager.IMPORTANCE_LOW
                 )
-                channel.description = "Keeps the USB gadget active while running in the background."
+                channel.description = "Keeps the gadget session active while running in the background."
                 manager.createNotificationChannel(channel)
             }
         }
@@ -175,6 +202,7 @@ class GadgetForegroundService : Service() {
         const val ACTION_EXECUTE_SCRIPT = "org.kaijinlab.tap_ducky.EXECUTE_SCRIPT"
         const val EXTRA_SCRIPT = "script"
         const val EXTRA_DELAY_MULTIPLIER = "delayMultiplier"
+        const val EXTRA_PROFILE_TYPE = "profileType"
 
         private const val CHANNEL_ID = "gadgetfs_active"
         private const val DEFAULT_TITLE = "USB gadget active"

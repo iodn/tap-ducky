@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:flutter/services.dart';
+
 import '../models/advanced_settings.dart';
 import '../models/app_settings.dart';
 import 'ducky_script_validator.dart';
@@ -150,6 +152,26 @@ class GadgetProfile {
       preferredUdc: preferredUdc,
     );
   }
+
+  factory GadgetProfile.bluetooth({
+    required String id,
+    required String name,
+    String manufacturer = 'TapDucky',
+    String product = 'TapDucky Bluetooth LE',
+    String serialNumber = 'TDB-001',
+  }) {
+    return GadgetProfile(
+      id: id,
+      name: name,
+      roleType: 'ble_hid',
+      vendorId: 0,
+      productId: 0,
+      manufacturer: manufacturer,
+      product: product,
+      serialNumber: serialNumber,
+      maxPowerMa: 0,
+    );
+  }
 }
 
 class GadgetStatus {
@@ -175,6 +197,15 @@ class GadgetStatus {
     this.hostOsDetectionAvailable = false,
     this.hostOsDetecting = false,
     this.usbRestorePhase,
+    this.transport = 'usb',
+    this.bleSupported = false,
+    this.bleEnabled = false,
+    this.blePermissionGranted = false,
+    this.bleAdvertising = false,
+    this.bleConnected = false,
+    this.bleBonded = false,
+    this.bleDeviceName,
+    this.bleError,
   });
 
   final bool rootAvailable;
@@ -198,6 +229,15 @@ class GadgetStatus {
   final bool hostOsDetectionAvailable;
   final bool hostOsDetecting;
   final String? usbRestorePhase;
+  final String transport;
+  final bool bleSupported;
+  final bool bleEnabled;
+  final bool blePermissionGranted;
+  final bool bleAdvertising;
+  final bool bleConnected;
+  final bool bleBonded;
+  final String? bleDeviceName;
+  final String? bleError;
 
   Map<String, dynamic> toMap() => {
     'rootAvailable': rootAvailable,
@@ -221,6 +261,15 @@ class GadgetStatus {
     'desiredArmed': desiredArmed,
     'gadgetBound': gadgetBound,
     'prepared': prepared,
+    'transport': transport,
+    'bleSupported': bleSupported,
+    'bleEnabled': bleEnabled,
+    'blePermissionGranted': blePermissionGranted,
+    'bleAdvertising': bleAdvertising,
+    'bleConnected': bleConnected,
+    'bleBonded': bleBonded,
+    if (bleDeviceName != null) 'bleDeviceName': bleDeviceName,
+    if (bleError != null) 'bleError': bleError,
   };
 
   factory GadgetStatus.fromMap(Map<String, dynamic> m) {
@@ -250,8 +299,9 @@ class GadgetStatus {
     final activeFromState = normalizedState == 'ACTIVE';
     final hasIsActive = m.containsKey('isActive');
     final rawIsActive = hasIsActive ? b('isActive') : activeFromState;
-    final desiredArmed =
-        m.containsKey('desiredArmed') ? b('desiredArmed') : rawIsActive;
+    final desiredArmed = m.containsKey('desiredArmed')
+        ? b('desiredArmed')
+        : rawIsActive;
     final isActive = desiredArmed;
     final state = normalizedState.isNotEmpty
         ? normalizedState
@@ -279,6 +329,54 @@ class GadgetStatus {
       desiredArmed: desiredArmed,
       gadgetBound: b('gadgetBound'),
       prepared: b('prepared'),
+      transport: m['transport']?.toString() ?? 'usb',
+      bleSupported: b('bleSupported'),
+      bleEnabled: b('bleEnabled'),
+      blePermissionGranted: b('blePermissionGranted'),
+      bleAdvertising: b('bleAdvertising'),
+      bleConnected: b('bleConnected'),
+      bleBonded: b('bleBonded'),
+      bleDeviceName: m['bleDeviceName']?.toString(),
+      bleError: m['bleError']?.toString(),
+    );
+  }
+}
+
+class BlePreflight {
+  const BlePreflight({
+    required this.supported,
+    required this.enabled,
+    required this.granted,
+    required this.ready,
+    this.message,
+  });
+
+  const BlePreflight.unavailable([this.message])
+    : supported = false,
+      enabled = false,
+      granted = false,
+      ready = false;
+
+  final bool supported;
+  final bool enabled;
+  final bool granted;
+  final bool ready;
+  final String? message;
+
+  factory BlePreflight.fromMap(Map<dynamic, dynamic> map) {
+    bool readBool(String key) {
+      final value = map[key];
+      if (value is bool) return value;
+      final text = value?.toString().toLowerCase();
+      return text == 'true' || text == '1';
+    }
+
+    return BlePreflight(
+      supported: readBool('supported'),
+      enabled: readBool('enabled'),
+      granted: readBool('granted'),
+      ready: readBool('ready'),
+      message: map['message']?.toString(),
     );
   }
 }
@@ -322,6 +420,22 @@ class PlatformGadgetService {
     final v = await _methods.invokeMethod<dynamic>('checkSupport');
     if (v is bool) return v;
     return v?.toString().toLowerCase() == 'true';
+  }
+
+  Future<BlePreflight> prepareBle() async {
+    try {
+      final value = await _methods.invokeMethod<dynamic>('prepareBle');
+      if (value is Map) return BlePreflight.fromMap(value);
+    } on MissingPluginException {
+      return const BlePreflight.unavailable(
+        'Bluetooth is only available on Android.',
+      );
+    } on PlatformException catch (error) {
+      return BlePreflight.unavailable(
+        error.message ?? 'Could not prepare Bluetooth.',
+      );
+    }
+    return const BlePreflight.unavailable('Could not prepare Bluetooth.');
   }
 
   Future<List<String>> listUdcs() async {
@@ -373,6 +487,25 @@ class PlatformGadgetService {
     await _methods.invokeMethod<void>('setKeyboardLayout', layoutId);
   }
 
+  Future<void> setBleAdvertisedName(String name) async {
+    await _methods.invokeMethod<void>('setBleAdvertisedName', name);
+  }
+
+  Future<bool> isNotificationListenerEnabled() async {
+    try {
+      return await _methods.invokeMethod<bool>(
+            'isNotificationListenerEnabled',
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> openNotificationListenerSettings() async {
+    await _methods.invokeMethod<void>('openNotificationListenerSettings');
+  }
+
   Future<int> resolveKeyboardLayoutId(String codeOrId) async {
     final raw = codeOrId.trim();
     if (raw.isEmpty) return 0;
@@ -416,10 +549,10 @@ class PlatformGadgetService {
   }
 
   Future<bool> panicStop({String? executionId}) async {
-    return await _methods.invokeMethod<bool>(
-      'panicStop',
-      {if (executionId != null) 'executionId': executionId},
-    ) ?? false;
+    return await _methods.invokeMethod<bool>('panicStop', {
+          if (executionId != null) 'executionId': executionId,
+        }) ??
+        false;
   }
 
   Future<void> retryOpenHidWriters() async {

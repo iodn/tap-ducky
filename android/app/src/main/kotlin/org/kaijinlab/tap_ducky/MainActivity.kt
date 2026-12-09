@@ -1,5 +1,11 @@
 package org.kaijinlab.tap_ducky
 
+import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.content.ComponentName
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.os.Build
@@ -7,6 +13,8 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.view.KeyEvent
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -24,6 +32,7 @@ class MainActivity : FlutterActivity() {
   private lateinit var logBus: LogBus
   private lateinit var manager: GadgetManager
   private val localDrafts by lazy { LocalDrafts(this) }
+  private var pendingBleResult: MethodChannel.Result? = null
 
   @Volatile
   private var keysSink: EventChannel.EventSink? = null
@@ -51,6 +60,7 @@ class MainActivity : FlutterActivity() {
     MethodChannel(messenger, CHANNEL_METHODS).setMethodCallHandler { call, result ->
       when (call.method) {
         "checkRoot" -> runAsync(result) { manager.checkRoot() }
+        "prepareBle" -> prepareBle(result)
         "checkSupport" -> runAsync(result) { manager.checkSupport() }
         "listUdcs" -> runAsync(result) { manager.listUdcs() }
         "getStatus" -> runAsync(result) { manager.getStatusSnapshot().toMap() }
@@ -81,6 +91,26 @@ class MainActivity : FlutterActivity() {
         "setKeyboardLayout" -> {
           val layout = (call.arguments as? Int) ?: KeyboardLayout.LAYOUT_US
           runAsync(result) { manager.setKeyboardLayout(layout); null }
+        }
+        "setBleAdvertisedName" -> {
+          val name = call.arguments?.toString().orEmpty()
+          runAsync(result) { manager.setBleAdvertisedName(name); null }
+        }
+        "isNotificationListenerEnabled" -> result.success(isNotificationListenerEnabled())
+        "openNotificationListenerSettings" -> {
+          try {
+            startActivity(
+              Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            result.success(null)
+          } catch (t: Throwable) {
+            result.error(
+              "notification_listener",
+              t.message ?: "Could not open notification access settings",
+              null,
+            )
+          }
         }
         "getKeyboardLayouts" -> runAsync(result) {
           KeyboardLayout.getAllLayouts().map { (id, name) -> mapOf("id" to id, "name" to name) }
@@ -312,8 +342,162 @@ class MainActivity : FlutterActivity() {
   }
 
   override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+    if (requestCode == REQUEST_BLE_ENABLE) {
+      val pending = pendingBleResult
+      pendingBleResult = null
+      val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+      if (pending != null) {
+        if (adapter == null) {
+          pending.success(
+            blePreflightResult(false, false, false, "Bluetooth is not available"),
+          )
+        } else {
+          continueBlePreflight(pending, adapter, allowEnableRequest = false)
+        }
+      }
+      return
+    }
     if (!localDrafts.onActivityResult(requestCode, resultCode, data)) {
       super.onActivityResult(requestCode, resultCode, data)
+    }
+  }
+
+  override fun onRequestPermissionsResult(
+    requestCode: Int,
+    permissions: Array<out String>,
+    grantResults: IntArray,
+  ) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode != REQUEST_BLE_PERMISSIONS) return
+    val pending = pendingBleResult ?: return
+    pendingBleResult = null
+    val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+    if (adapter == null) {
+      pending.success(blePreflightResult(false, false, false, "Bluetooth is not available"))
+      return
+    }
+    val denied = permissions.indices.any {
+      it >= grantResults.size || grantResults[it] != PackageManager.PERMISSION_GRANTED
+    }
+    if (denied) {
+      pending.success(
+        blePreflightResult(
+          supported = adapter.isMultipleAdvertisementSupported,
+          enabled = adapter.isEnabled,
+          granted = false,
+          message = "Bluetooth permission was denied",
+        ),
+      )
+      return
+    }
+    continueBlePreflight(pending, adapter, allowEnableRequest = true)
+  }
+
+  private fun prepareBle(result: MethodChannel.Result) {
+    val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+    if (adapter == null) {
+      result.success(blePreflightResult(false, false, false, "Bluetooth is not available"))
+      return
+    }
+    val required = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
+    } else {
+      emptyList()
+    }
+    val missing = required.filter {
+      ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+    }
+    if (missing.isNotEmpty()) {
+      if (pendingBleResult != null) {
+        result.error("BLE_BUSY", "Another Bluetooth request is pending", null)
+        return
+      }
+      pendingBleResult = result
+      ActivityCompat.requestPermissions(this, missing.toTypedArray(), REQUEST_BLE_PERMISSIONS)
+      return
+    }
+    continueBlePreflight(result, adapter, allowEnableRequest = true)
+  }
+
+  private fun continueBlePreflight(
+    result: MethodChannel.Result,
+    adapter: BluetoothAdapter,
+    allowEnableRequest: Boolean,
+  ) {
+    if (!adapter.isEnabled) {
+      if (allowEnableRequest) {
+        if (pendingBleResult != null && pendingBleResult !== result) {
+          result.error("BLE_BUSY", "Another Bluetooth request is pending", null)
+          return
+        }
+        pendingBleResult = result
+        try {
+          startActivityForResult(
+            Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),
+            REQUEST_BLE_ENABLE,
+          )
+        } catch (t: Throwable) {
+          pendingBleResult = null
+          result.success(
+            blePreflightResult(
+              supported = adapter.isMultipleAdvertisementSupported,
+              enabled = false,
+              granted = true,
+              message = t.message ?: "Could not enable Bluetooth",
+            ),
+          )
+        }
+      } else {
+        result.success(
+          blePreflightResult(
+            supported = adapter.isMultipleAdvertisementSupported,
+            enabled = false,
+            granted = true,
+            message = "Bluetooth was not enabled",
+          ),
+        )
+      }
+      return
+    }
+    val supported = adapter.isMultipleAdvertisementSupported
+    result.success(
+      blePreflightResult(
+        supported = supported,
+        enabled = true,
+        granted = true,
+        message = if (supported) {
+          "Bluetooth LE is ready"
+        } else {
+          "Bluetooth LE advertising is not supported"
+        },
+      ),
+    )
+  }
+
+  private fun blePreflightResult(
+    supported: Boolean,
+    enabled: Boolean,
+    granted: Boolean,
+    message: String,
+  ): Map<String, Any> = mapOf(
+    "supported" to supported,
+    "enabled" to enabled,
+    "granted" to granted,
+    "ready" to (supported && enabled && granted),
+    "message" to message,
+  )
+
+  private fun isNotificationListenerEnabled(): Boolean {
+    val enabled = Settings.Secure.getString(
+      contentResolver,
+      "enabled_notification_listeners",
+    ) ?: return false
+    val component = ComponentName(this, NotificationTriggerService::class.java)
+      .flattenToString()
+    return enabled.split(':').any { entry ->
+      entry.equals(component, ignoreCase = true) ||
+        entry.equals(packageName, ignoreCase = true) ||
+        entry.startsWith("$packageName/", ignoreCase = true)
     }
   }
 
@@ -400,5 +584,7 @@ class MainActivity : FlutterActivity() {
     private const val CHANNEL_STATUS = "org.kaijinlab.tap_ducky/gadget_status"
     private const val CHANNEL_EXEC = "org.kaijinlab.tap_ducky/gadget_exec"
     private const val CHANNEL_KEYS = "org.kaijinlab.tap_ducky/hardware_keys"
+    private const val REQUEST_BLE_PERMISSIONS = 0x4241
+    private const val REQUEST_BLE_ENABLE = 0x4242
   }
 }

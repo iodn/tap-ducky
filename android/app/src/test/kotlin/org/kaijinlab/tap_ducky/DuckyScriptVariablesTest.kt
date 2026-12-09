@@ -23,9 +23,9 @@ class DuckyScriptVariablesTest {
     val unavailable = DuckyScriptVariables.unavailable
     val writable = DuckyScriptVariables.reserved - readOnly - unavailable
     assertEquals(26, readOnly.size)
-    assertEquals(22, writable.size)
+    assertEquals(23, writable.size)
     assertEquals(0, unavailable.size)
-    assertEquals(48, DuckyScriptVariables.reserved.size)
+    assertEquals(49, DuckyScriptVariables.reserved.size)
 
     for (name in readOnly) {
       assertNotNull(name, variables.read(name))
@@ -47,8 +47,10 @@ class DuckyScriptVariablesTest {
     val detected = DuckyScriptHostOs.constant("WINDOWS")!!
     val variables = DuckyScriptVariables({ detected }, { null })
     assertEquals(detected, variables.read(DuckyScriptHostOs.variable))
+    assertEquals(detected, variables.read(DuckyScriptHostOs.hostVariable))
     assertTrue(variables.write(DuckyScriptHostOs.variable, DuckyScriptHostOs.constant("LINUX")!!))
     assertEquals(DuckyScriptHostOs.constant("LINUX"), variables.read(DuckyScriptHostOs.variable))
+    assertEquals(detected, variables.read(DuckyScriptHostOs.hostVariable))
     variables.resetForRestart()
     assertEquals(detected, variables.read(DuckyScriptHostOs.variable))
   }
@@ -415,6 +417,8 @@ class DuckyScriptVariablesTest {
     variables.write("\$_RANDOM_MIN", 65535)
     assertEquals(65535, variables.read("\$_RANDOM_INT"))
     assertEquals(42, variables.read("\$_RANDOM_SEED"))
+    assertTrue(variables.write("\$_RANDOM_SEED", 7))
+    assertEquals(7, variables.read("\$_RANDOM_SEED"))
     assertEquals(0, DuckyScriptVariables({ null }, { null }).read("\$_RANDOM_MIN"))
   }
 

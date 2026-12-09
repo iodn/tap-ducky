@@ -16,32 +16,51 @@ class AdvancedSettings {
     required this.preferredUdc,
     required this.defaultVid,
     required this.defaultPid,
+    this.defaultManufacturer = '',
+    this.defaultProduct = '',
     required this.commandPresets,
     required this.hotkeys,
+    this.executeSelectedPayloadId = '',
   });
 
   final String keyboardLayout;
   final String preferredUdc;
   final String defaultVid;
   final String defaultPid;
+
+  /// Emulated USB identity strings. Empty means the per-profile TapDucky
+  /// defaults (TapDucky Keyboard/Composite).
+  final String defaultManufacturer;
+  final String defaultProduct;
   final List<String> commandPresets;
   final Map<String, String> hotkeys;
+
+  /// Payload bound to the "Execute selected payload" hotkey. Empty preserves
+  /// the legacy behavior of using the Execute screen's current selection.
+  final String executeSelectedPayloadId;
 
   AdvancedSettings copyWith({
     String? keyboardLayout,
     String? preferredUdc,
     String? defaultVid,
     String? defaultPid,
+    String? defaultManufacturer,
+    String? defaultProduct,
     List<String>? commandPresets,
     Map<String, String>? hotkeys,
+    String? executeSelectedPayloadId,
   }) {
     return AdvancedSettings(
       keyboardLayout: keyboardLayout ?? this.keyboardLayout,
       preferredUdc: preferredUdc ?? this.preferredUdc,
       defaultVid: defaultVid ?? this.defaultVid,
       defaultPid: defaultPid ?? this.defaultPid,
+      defaultManufacturer: defaultManufacturer ?? this.defaultManufacturer,
+      defaultProduct: defaultProduct ?? this.defaultProduct,
       commandPresets: commandPresets ?? this.commandPresets,
       hotkeys: hotkeys ?? this.hotkeys,
+      executeSelectedPayloadId:
+          executeSelectedPayloadId ?? this.executeSelectedPayloadId,
     );
   }
 
@@ -50,8 +69,11 @@ class AdvancedSettings {
     'preferredUdc': normalizePreferredUdc(preferredUdc),
     'defaultVid': defaultVid,
     'defaultPid': defaultPid,
+    'defaultManufacturer': defaultManufacturer,
+    'defaultProduct': defaultProduct,
     'commandPresets': commandPresets,
     'hotkeys': hotkeys,
+    'executeSelectedPayloadId': executeSelectedPayloadId,
   };
 
   static const List<KeyboardLayoutOption> supportedKeyboardLayouts =
@@ -108,16 +130,21 @@ class AdvancedSettings {
     preferredUdc: 'auto',
     defaultVid: '0x1D6B',
     defaultPid: '0x0104',
+    defaultManufacturer: '',
+    defaultProduct: '',
     commandPresets: <String>[
       'DELAY 500\nSTRING TapDucky ready\nENTER',
       'DELAY 250\nGUI r\nDELAY 200\nSTRING notepad\nENTER',
     ],
     hotkeys: <String, String>{
       'arm_toggle': '—',
+      'arm_toggle_usb': '—',
+      'arm_toggle_ble': '—',
       'stop_execution': '—',
       'execute_recent': '—',
       'execute_selected': '—',
     },
+    executeSelectedPayloadId: '',
   );
 
   static AdvancedSettings fromJson(Map<String, dynamic> json) {
@@ -149,6 +176,8 @@ class AdvancedSettings {
       ),
       defaultVid: (json['defaultVid'] ?? '0x1D6B').toString(),
       defaultPid: (json['defaultPid'] ?? '0x0104').toString(),
+      defaultManufacturer: (json['defaultManufacturer'] ?? '').toString(),
+      defaultProduct: (json['defaultProduct'] ?? '').toString(),
       commandPresets: presetsRaw is List
           ? presetsRaw
                 .map((e) => e.toString())
@@ -156,6 +185,9 @@ class AdvancedSettings {
                 .toList()
           : AdvancedSettings.defaults().commandPresets,
       hotkeys: mergedHotkeys,
+      executeSelectedPayloadId: (json['executeSelectedPayloadId'] ?? '')
+          .toString()
+          .trim(),
     );
   }
 

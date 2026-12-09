@@ -117,7 +117,7 @@ void main() {
 
     expect(find.text('iOS (Manually selected)'), findsOneWidget);
     expect(find.text('Manual selection'), findsOneWidget);
-    expect(find.byTooltip('Automatically inferred from USB'), findsNothing);
+    expect(find.byTooltip('Automatically inferred from the connected host'), findsNothing);
   });
 
   testWidgets('selecting an OS updates the diagnostic label', (tester) async {
@@ -142,7 +142,7 @@ void main() {
 
     expect(find.text('Windows'), findsOneWidget);
     expect(find.text('ChromeOS'), findsOneWidget);
-    expect(find.byTooltip('Automatically inferred from USB'), findsOneWidget);
+    expect(find.byTooltip('Automatically inferred from the connected host'), findsOneWidget);
     final image = tester.widget<Image>(find.byType(Image));
     expect((image.image as AssetImage).assetName,
         'assets/images/host_os/windows.png');
@@ -164,7 +164,7 @@ void main() {
     hid.finishDetection(HostOs.android);
     await tester.pumpAndSettle();
     expect(find.text('Android'), findsOneWidget);
-    expect(find.byTooltip('Automatically inferred from USB'), findsOneWidget);
+    expect(find.byTooltip('Automatically inferred from the connected host'), findsOneWidget);
     expect(find.text('Detecting host OS…'), findsNothing);
 
     hid.finishDetection(HostOs.unknown);

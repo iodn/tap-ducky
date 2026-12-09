@@ -4,19 +4,21 @@ import java.util.Locale
 
 internal object DuckyScriptHostOs {
   const val variable = "\$_OS"
+  const val hostVariable = "\$_HOST_OS"
   const val detectFunction = "DETECT_OS"
   val extensionNames = setOf("OS_DETECTION", "OS_DETECT")
 
-  // These are TapDucky's script-visible values. Hak5 publishes the symbolic names.
+  // These are the values of the DuckyScript 3.0 MK2 $_HOST_OS enum, which the
+  // Flipper BLE classifier also uses. Keep them stable for numeric payloads.
   private const val unknown = 0
   private val codes = mapOf(
     "UNKNOWN" to unknown,
     "WINDOWS" to 1,
     "MACOS" to 2,
     "LINUX" to 3,
-    "CHROMEOS" to 4,
-    "ANDROID" to 5,
-    "IOS" to 6,
+    "ANDROID" to 4,
+    "IOS" to 5,
+    "CHROMEOS" to 6,
   )
 
   fun constant(name: String): Int? = codes[name]

@@ -1,0 +1,5 @@
+- Support Bluetooth HID: reliable reconnect after restarts, automatic arm retry, correct host OS.
+- Notification triggers: send "TDEU <payload>" to arm USB or "TDEB <payload>" to arm Bluetooth, then run it. Needs notification access; off by default.
+- USB and Bluetooth arm/disarm hotkeys; payload picker for Execute selected payload.
+- Fixed clipped Target label in Dial shortcuts; Advanced sections sorted.
+- Settings reorganized; DuckyScript 1.0/3.0 reference expanded.

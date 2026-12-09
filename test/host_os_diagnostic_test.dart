@@ -64,7 +64,8 @@ void main() {
 
     test('parses only the supported OS names', () {
       expect(HostOs.fromName('windows'), HostOs.windows);
-      expect(HostOs.fromName('ios'), HostOs.ios);
+      expect(HostOs.fromName('WINDOWS'), HostOs.windows);
+      expect(HostOs.fromName('Ios'), HostOs.ios);
       expect(HostOs.fromName('beos'), HostOs.unknown);
       expect(HostOs.fromName(null), HostOs.unknown);
     });

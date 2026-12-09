@@ -48,7 +48,7 @@ class HostOsLabel extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Tooltip(
-          message: 'Automatically inferred from USB',
+          message: 'Automatically inferred from the connected host',
           child: logo == null
               ? const Icon(Icons.auto_awesome, size: 18)
               : Image.asset(

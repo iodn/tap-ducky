@@ -1075,9 +1075,10 @@ class _Hak5VariablesPage extends StatelessWidget {
   const _Hak5VariablesPage();
 
   static const _compatibilityNotes = {
-    r'$_OS': 'Auto-detects Windows, macOS, Linux, and Android. Compare with symbolic OS names.',
+    r'$_OS': 'Auto-detects Windows, macOS, Linux, and Android. Writable override; compare with symbolic OS names.',
+    r'$_HOST_OS': r'Read-only detected host OS, even after $_OS is assigned.',
     r'$_CURRENT_ATTACKMODE': 'Reports OFF, HID, storage, or HID plus storage when the USB configuration can be verified.',
-    r'$_RANDOM_SEED': 'TapDucky generates a fresh seed for each run.',
+    r'$_RANDOM_SEED': 'Writable 0–65535. Assigning reseeds the random generators; otherwise a fresh seed is chosen per run.',
     r'$_RANDOM_CHAR_KEYCODE': 'Uses the selected layout and TapDucky’s scancode format.',
     r'$_RANDOM_UINT16': 'Returns a random integer from 0 to 65,535, independent of the configured range.',
     r'$_RANDOM_ASCII_LETTER': 'Returns the ASCII number for a random letter A–Z or a–z.',

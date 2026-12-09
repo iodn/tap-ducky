@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../data/models/advanced_settings.dart';
 import '../../data/models/app_settings.dart';
 import '../../data/models/payload.dart';
@@ -12,7 +13,6 @@ import '../../widgets/configuration_page.dart';
 import '../../widgets/payload_picker.dart';
 import '../../widgets/confirm_dialog.dart';
 import '../../widgets/section_header.dart';
-import 'usb_id_reference_screen.dart';
 
 class AdvancedSettingsScreen extends ConsumerWidget {
   const AdvancedSettingsScreen({super.key});
@@ -32,15 +32,16 @@ class AdvancedSettingsScreen extends ConsumerWidget {
                     final ok = await showConfirmDialog(
                       context,
                       title: 'Reset advanced settings',
-                      message:
-                          'Reset keyboard layout, USB controller, command presets, and hotkeys?',
+                      message: 'Reset keyboard layout, USB identity, presets, and hotkeys?',
                       confirmLabel: 'Reset',
                       dangerous: true,
                     );
                     if (!ok || !context.mounted) return;
                     await _applyAdvancedSetting(
                       context,
-                      ref.read(advancedSettingsControllerProvider.notifier).resetToDefaults,
+                      ref
+                          .read(advancedSettingsControllerProvider.notifier)
+                          .resetToDefaults,
                     );
                   }
                 : null,
@@ -67,11 +68,32 @@ class _Body extends ConsumerStatefulWidget {
   ConsumerState<_Body> createState() => _BodyState();
 }
 
-class _BodyState extends ConsumerState<_Body> {
-  late Future<List<String>> _udcsFuture;
+class _BodyState extends ConsumerState<_Body> with WidgetsBindingObserver {
+  int _notificationAccessEpoch = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      setState(() => _notificationAccessEpoch++);
+    }
+  }
 
   static const Map<String, String> _hotkeyTitles = <String, String>{
-    'arm_toggle': 'Arm / Disarm session',
+    'arm_toggle': 'Arm / Disarm session (last used)',
+    'arm_toggle_usb': 'Arm / Disarm USB session',
+    'arm_toggle_ble': 'Arm / Disarm Bluetooth session',
     'stop_execution': 'Stop execution',
     'execute_recent': 'Execute most recent',
     'execute_selected': 'Execute selected payload',
@@ -84,18 +106,9 @@ class _BodyState extends ConsumerState<_Body> {
   ];
 
   @override
-  void initState() {
-    super.initState();
-    _udcsFuture = ref.read(platformGadgetServiceProvider).listUdcs();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final hotkeys = widget.settings.hotkeys;
-    final selectedLayout = widget.settings.keyboardLayoutOption;
-    final layouts = AdvancedSettings.supportedKeyboardLayouts.toList()
-      ..sort((a, b) => a.label.compareTo(b.label));
     final appSettingsAsync = ref.watch(appSettingsControllerProvider);
     final payloads =
         ref.watch(payloadsControllerProvider).value ?? const <Payload>[];
@@ -103,103 +116,6 @@ class _BodyState extends ConsumerState<_Body> {
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
-        const SectionHeader(title: 'Keyboard & USB'),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-          child: Column(
-            children: [
-              InputDecorator(
-                decoration: InputDecoration(
-                  labelText: 'Keyboard layout',
-                  helperText: selectedLayout == null
-                      ? 'Saved layout unavailable. Using US.'
-                      : null,
-                ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: selectedLayout?.id ?? 'us',
-                    isExpanded: true,
-                    items: [
-                      for (final layout in layouts)
-                        DropdownMenuItem(
-                          value: layout.id,
-                          child: Text(
-                            layout.label,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                    ],
-                    onChanged: (value) {
-                      if (value == null) return;
-                      _applyAdvancedSetting(
-                        context,
-                        () => ref
-                            .read(advancedSettingsControllerProvider.notifier)
-                            .setKeyboardLayout(value),
-                      );
-                    },
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              FutureBuilder<List<String>>(
-                future: _udcsFuture,
-                builder: (context, snap) {
-                  final currentRaw = widget.settings.preferredUdc.trim();
-                  final current = currentRaw.isEmpty ? 'auto' : currentRaw;
-                  final udcs = (snap.data ?? const <String>[])
-                      .where((id) => id != 'auto')
-                      .toSet();
-                  final items = [
-                    const DropdownMenuItem(
-                      value: 'auto',
-                      child: Text('Automatic'),
-                    ),
-                    if (current != 'auto' && !udcs.contains(current))
-                      DropdownMenuItem(
-                        value: current,
-                        child: Text(
-                          'Current ($current)',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    for (final udc in udcs)
-                      DropdownMenuItem(
-                        value: udc,
-                        child: Text(udc, overflow: TextOverflow.ellipsis),
-                      ),
-                  ];
-                  return DropdownButtonFormField<String>(
-                    key: ValueKey(current),
-                    initialValue: current,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: 'USB controller',
-                      helperText:
-                          snap.connectionState == ConnectionState.waiting
-                          ? 'Loading available controllers...'
-                          : snap.hasError
-                          ? 'USB controllers unavailable'
-                          : null,
-                    ),
-                    items: items,
-                    onChanged: (value) {
-                      if (value == null) return;
-                      _applyAdvancedSetting(
-                        context,
-                        () => ref
-                            .read(advancedSettingsControllerProvider.notifier)
-                            .setPreferredUdc(value),
-                      );
-                    },
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-        const _UsbReferenceTile(),
-        const Divider(height: 24),
         const SectionHeader(title: 'Presets & shortcuts'),
         ExpansionTile(
           key: const PageStorageKey('advanced-command-presets'),
@@ -214,20 +130,6 @@ class _BodyState extends ConsumerState<_Body> {
               title: const Text('Add preset'),
               onTap: () => _addPresetDialog(context, ref),
             ),
-          ],
-        ),
-        ExpansionTile(
-          key: const PageStorageKey('advanced-hotkeys'),
-          leading: const Icon(Icons.keyboard_outlined),
-          title: const Text('Hotkeys'),
-          children: [
-            for (final action in _hotkeyTitles.entries)
-              _HotkeyTile(
-                action: action.key,
-                title: action.value,
-                allHotkeys: hotkeys,
-                actionTitles: _hotkeyTitles,
-              ),
           ],
         ),
         ExpansionTile(
@@ -268,6 +170,122 @@ class _BodyState extends ConsumerState<_Body> {
             ),
           ],
         ),
+        ExpansionTile(
+          key: const PageStorageKey('advanced-hotkeys'),
+          leading: const Icon(Icons.keyboard_outlined),
+          title: const Text('Hotkeys'),
+          children: [
+            for (final action in _hotkeyTitles.entries) ...[
+              _HotkeyTile(
+                action: action.key,
+                title: action.value,
+                allHotkeys: hotkeys,
+                actionTitles: _hotkeyTitles,
+              ),
+              if (action.key == 'execute_selected')
+                _ExecuteSelectedPayloadBinding(
+                  payloads: payloads,
+                  payloadId: widget.settings.executeSelectedPayloadId,
+                  onChanged: (payload) => ref
+                      .read(advancedSettingsControllerProvider.notifier)
+                      .setExecuteSelectedPayloadId(payload.id),
+                ),
+            ],
+          ],
+        ),
+        ExpansionTile(
+          key: const PageStorageKey('advanced-notification-triggers'),
+          leading: const Icon(Icons.notifications_active_outlined),
+          title: const Text('Notification triggers'),
+          onExpansionChanged: (open) {
+            if (open) {
+              setState(() => _notificationAccessEpoch++);
+            }
+          },
+          children: [
+            appSettingsAsync.when(
+              loading: () => const Padding(
+                padding: EdgeInsets.all(16),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+              error: (e, st) => const ListTile(
+                title: Text('Could not load notification trigger settings'),
+              ),
+              data: (settings) => Column(
+                children: [
+                  SwitchListTile(
+                    title: const Text('Enable notification triggers'),
+                    subtitle: const Text(
+                      'Run a payload when a notification contains a trigger code',
+                    ),
+                    value: settings.notificationTriggerEnabled,
+                    onChanged: (value) => ref
+                        .read(appSettingsControllerProvider.notifier)
+                        .setNotificationTriggerEnabled(value),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.usb),
+                    title: const Text('USB trigger code'),
+                    subtitle: Text(settings.notificationTriggerUsbCode),
+                    trailing: const Icon(Icons.edit),
+                    onTap: () => _editNotificationCode(ble: false),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.bluetooth),
+                    title: const Text('Bluetooth trigger code'),
+                    subtitle: Text(settings.notificationTriggerBleCode),
+                    trailing: const Icon(Icons.edit),
+                    onTap: () => _editNotificationCode(ble: true),
+                  ),
+                  FutureBuilder<bool>(
+                    key: ValueKey(
+                      'notification-access-$_notificationAccessEpoch',
+                    ),
+                    future: ref
+                        .read(platformGadgetServiceProvider)
+                        .isNotificationListenerEnabled(),
+                    builder: (context, snapshot) {
+                      final checking =
+                          snapshot.connectionState == ConnectionState.waiting;
+                      final allowed = snapshot.data ?? false;
+                      return ListTile(
+                        leading: const Icon(Icons.notifications_outlined),
+                        title: const Text('Notification access'),
+                        subtitle: Text(
+                          checking
+                              ? 'Checking…'
+                              : (allowed
+                                    ? 'Allowed'
+                                    : 'Not allowed — tap to enable'),
+                        ),
+                        trailing: const Icon(Icons.open_in_new),
+                        onTap: () async {
+                          await ref
+                              .read(platformGadgetServiceProvider)
+                              .openNotificationListenerSettings();
+                        },
+                      );
+                    },
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    child: Text(
+                      'Send "${settings.notificationTriggerUsbCode} <payload name>" '
+                      'to arm USB and run that payload, or '
+                      '"${settings.notificationTriggerBleCode} <payload name>" '
+                      'to arm Bluetooth and run it. Notification access is required. '
+                      'Any app that can post a notification can trigger a payload.',
+                      style: TextStyle(
+                        color: cs.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -288,6 +306,33 @@ class _BodyState extends ConsumerState<_Body> {
     await ref
         .read(advancedSettingsControllerProvider.notifier)
         .addCommandPreset(res.trim());
+  }
+
+  Future<void> _editNotificationCode({required bool ble}) async {
+    final settings = ref.read(appSettingsControllerProvider).value;
+    if (settings == null) return;
+    final current = ble
+        ? settings.notificationTriggerBleCode
+        : settings.notificationTriggerUsbCode;
+    final res = await showConfigurationPage<String>(
+      context,
+      (_) => TextConfigurationPage(
+        title: ble ? 'Bluetooth trigger code' : 'USB trigger code',
+        fieldLabel: 'Code',
+        actionLabel: 'Save',
+        initialValue: current,
+        hint: ble
+            ? AppSettings.defaultNotificationTriggerBleCode
+            : AppSettings.defaultNotificationTriggerUsbCode,
+      ),
+    );
+    if (!mounted || res == null) return;
+    final controller = ref.read(appSettingsControllerProvider.notifier);
+    if (ble) {
+      await controller.setNotificationTriggerBleCode(res);
+    } else {
+      await controller.setNotificationTriggerUsbCode(res);
+    }
   }
 
   List<DialShortcutBinding> _normalizeDialShortcuts(
@@ -365,7 +410,7 @@ class _DialShortcutTile extends StatelessWidget {
 
     return ExpansionTile(
       tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      childrenPadding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
       title: Text('*#*#${binding.code}#*#*'),
       subtitle: Tooltip(
         message: subtitle,
@@ -380,7 +425,10 @@ class _DialShortcutTile extends StatelessWidget {
         DropdownButtonFormField<String>(
           initialValue: mode,
           isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Target', border: OutlineInputBorder()),
+          decoration: const InputDecoration(
+            labelText: 'Target',
+            border: OutlineInputBorder(),
+          ),
           items: const [
             DropdownMenuItem(value: 'last', child: Text('Last executed')),
             DropdownMenuItem(value: 'payload', child: Text('Selected payload')),
@@ -403,7 +451,11 @@ class _DialShortcutTile extends StatelessWidget {
             payloads: payloads,
             selected: selectedPayload,
             onChanged: (payload) => onChanged(
-              binding.copyWith(payloadId: payload.id, script: payload.script, name: payload.name),
+              binding.copyWith(
+                payloadId: payload.id,
+                script: payload.script,
+                name: payload.name,
+              ),
             ),
           ),
           if (payloads.isEmpty)
@@ -416,6 +468,68 @@ class _DialShortcutTile extends StatelessWidget {
             ),
         ],
       ],
+    );
+  }
+}
+
+class _ExecuteSelectedPayloadBinding extends StatelessWidget {
+  const _ExecuteSelectedPayloadBinding({
+    required this.payloads,
+    required this.payloadId,
+    required this.onChanged,
+  });
+
+  final List<Payload> payloads;
+  final String payloadId;
+  final ValueChanged<Payload> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    Payload? selected;
+    if (payloadId.isNotEmpty) {
+      for (final payload in payloads) {
+        if (payload.id == payloadId) {
+          selected = payload;
+          break;
+        }
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Payload executed by this hotkey',
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(color: cs.onSurfaceVariant),
+          ),
+          const SizedBox(height: 6),
+          PayloadPicker(
+            payloads: payloads,
+            selected: selected,
+            onChanged: onChanged,
+          ),
+          if (payloadId.isNotEmpty && selected == null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'The assigned payload no longer exists. Choose another.',
+                style: TextStyle(fontSize: 12, color: cs.error),
+              ),
+            ),
+          if (payloads.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'No payloads available to bind.',
+                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -636,24 +750,6 @@ class _HotkeyTile extends ConsumerWidget {
           );
         }
       },
-    );
-  }
-}
-
-class _UsbReferenceTile extends StatelessWidget {
-  const _UsbReferenceTile();
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      leading: const Icon(Icons.manage_search),
-      title: const Text('USB ID reference'),
-      subtitle: const Text('Find and copy vendor and product IDs'),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => showConfigurationPage<void>(
-        context,
-        (_) => const UsbIdReferenceScreen(),
-      ),
     );
   }
 }

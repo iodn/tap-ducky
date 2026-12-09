@@ -26,6 +26,10 @@ import kotlin.math.roundToInt
 private const val STORAGE_IMAGE_NAME = "storage.img"
 private const val STORAGE_WORK_IMAGE = "/data/local/tmp/tapducky-storage.img"
 
+/** Bluetooth LE report pacing: hosts need a visible report state change. */
+private const val BLE_MIN_REPORT_GAP_MS = 12L
+private const val BLE_MEDIA_PRESS_MS = 30L
+
 class GadgetManager(
   private val context: Context,
   private val log: LogBus,
@@ -401,6 +405,29 @@ class GadgetManager(
   private val storageImageLock = Any()
   private val exfilFileLock = Any()
   private val exfilReflectionLock = Any()
+  private val bleLedLock = Any()
+  private val bleHid: BleHidServer by lazy {
+    BleHidServer(context, log, object : BleHidServer.Listener {
+      override fun onBleStateChanged() {
+        refreshAndEmitStatus()
+        // The classifier needs a settle window after the host's last GATT
+        // write, so the status emitted above can still be undecided. Always
+        // re-emit once the window has passed; relying on the emit path to
+        // schedule this misses the final host event when the detection
+        // window is already closed (for example after an inherited bond).
+        if (bleSession && bleHid.isConnected()) scheduleBleHostOsRefresh()
+      }
+
+      override fun onBleLedReport(bits: Int) {
+        handleBleLedReport(bits)
+      }
+    })
+  }
+  @Volatile private var bleSession = false
+  @Volatile private var bleOsRefreshScheduled = false
+  @Volatile private var bleDetached = false
+  @Volatile private var bleReflectionPacker: ReflectionBitPacker? = null
+  @Volatile private var savedBleDetached = false
   @Volatile private var exfilReflectionProcess: Process? = null
   @Volatile private var exfilReflectionThread: Thread? = null
   @Volatile private var exfilReflectionPacker: ReflectionBitPacker? = null
@@ -438,6 +465,15 @@ class GadgetManager(
     val scriptAttackMode: Int? = null,
     val usbRestorePhase: UsbRestorePhase? = null,
     val scriptConfigurationRequestCount: Int = 0,
+    val transport: String = "usb",
+    val bleSupported: Boolean = false,
+    val bleEnabled: Boolean = false,
+    val blePermissionGranted: Boolean = false,
+    val bleAdvertising: Boolean = false,
+    val bleConnected: Boolean = false,
+    val bleBonded: Boolean = false,
+    val bleDeviceName: String? = null,
+    val bleError: String? = null,
   ) {
     val isActive: Boolean get() = desiredArmed
 
@@ -470,6 +506,15 @@ class GadgetManager(
       "hostConfigurationRequestCount" to hostConfigurationRequestCount,
       "scriptConfigurationRequestCount" to scriptConfigurationRequestCount,
       "usbRestorePhase" to usbRestorePhase?.name,
+      "transport" to transport,
+      "bleSupported" to bleSupported,
+      "bleEnabled" to bleEnabled,
+      "blePermissionGranted" to blePermissionGranted,
+      "bleAdvertising" to bleAdvertising,
+      "bleConnected" to bleConnected,
+      "bleBonded" to bleBonded,
+      "bleDeviceName" to bleDeviceName,
+      "bleError" to bleError,
     )
   }
 
@@ -619,6 +664,16 @@ class GadgetManager(
   @Synchronized
   fun refreshAndEmitStatus(): Status {
     val current = statusRef.get()
+    if (bleSession) {
+      emitBleStatus(current)
+      return statusRef.get()
+    }
+    if (prefs.armed && prefs.desiredRole == "ble_hid") {
+      // The GATT server lives in this process; a restart cannot restore it.
+      prefs.armed = false
+      prefs.desiredRole = null
+      log.log("ble", "Bluetooth LE session ended with the app process; arm again")
+    }
     val rootOk = checkRoot()
     if (rootOk) resumeUsbDataIfNeeded()
     val configfsOk = rootOk && ensureConfigfsAvailable()
@@ -794,6 +849,14 @@ class GadgetManager(
     log.log("keyboard", "Layout changed to: ${KeyboardLayout.getLayoutName(layout)}")
   }
 
+  @Synchronized
+  fun setBleAdvertisedName(raw: String?) {
+    val name = BleHidSpec.normalizeDeviceName(raw)
+    prefs.bleAdvertisedName = name
+    if (bleSession) bleHid.setAdvertisedName(name)
+    log.log("ble", "Advertised name set to $name")
+  }
+
   fun getTypingSpeedFactor(): Double = keyboardTiming.factor
 
   fun setTypingSpeedFactor(factor: Double): Double = synchronized(keyboardTimingLock) {
@@ -875,6 +938,17 @@ class GadgetManager(
 
   @Synchronized
   fun activate(profileMap: Map<*, *>) {
+    if (profileMap["roleType"]?.toString() == "ble_hid") {
+      activateBle(profileMap)
+      return
+    }
+    if (bleSession) {
+      // A dormant Bluetooth LE server cannot coexist with the USB status
+      // branch; stop it before configuring USB.
+      bleHid.stop()
+      bleSession = false
+      bleDetached = false
+    }
     if (pendingUsbRecovery && (!prefs.armed || (prefs.pendingSeparateGadget && !separateSessionReady))) {
       setError("USB recovery is pending. Disarm to restore the original USB configuration before arming.")
       return
@@ -964,6 +1038,207 @@ class GadgetManager(
     }
 
     prepareStock(profile, allowConnected = true)
+  }
+
+  private fun activateBle(profileMap: Map<*, *>) {
+    if (bleSession && prefs.armed) return
+    if (prefs.armed) {
+      setError("Disarm the current session before arming Bluetooth LE.")
+      return
+    }
+    if (!BleHidServer.hasPermissions(context)) {
+      setError("Bluetooth permissions are not granted.")
+      return
+    }
+    if (!BleHidServer.isEnabled(context)) {
+      setError("Bluetooth is turned off.")
+      return
+    }
+    if (!BleHidServer.isSupported(context)) {
+      setError("Bluetooth LE advertising is not supported on this device.")
+      return
+    }
+    val advertisedName = prefs.bleAdvertisedName ?: BleHidSpec.DEVICE_NAME
+    val resuming = bleSession && bleHid.isRunning()
+    var result = if (resuming) {
+      bleHid.resumeSession(advertisedName)
+    } else {
+      if (bleSession) bleSession = false
+      bleHid.start(advertisedName)
+    }
+    // A bonded host can keep the stack busy while the previous link tears
+    // down, delaying the first onServiceAdded past the registration timeout.
+    // The first start cleans up its server; retry once so the user does not
+    // have to tap Arm a second time.
+    if (!result.success && !resuming &&
+      (result.message.startsWith("Could not add") ||
+        result.message.contains("GATT registration"))
+    ) {
+      log.log("ble", "Retrying Bluetooth LE registration after: ${result.message}")
+      try {
+        Thread.sleep(500)
+      } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+      }
+      result = bleHid.start(advertisedName)
+    }
+    if (!result.success) {
+      setError(result.message)
+      return
+    }
+    bleSession = true
+    bleDetached = false
+    savedBleDetached = false
+    prefs.armed = true
+    prefs.desiredRole = "ble_hid"
+    prefs.activeRoleType = "ble_hid"
+    prefs.activeProfileId = profileMap["id"]?.toString() ?: "ble_hid"
+    statusRef.updateAndGet { it.copy(usbRestorePhase = null) }
+    setState("ACTIVE", prefs.activeProfileId, "Bluetooth LE advertising")
+    startForeground("TapDucky Bluetooth LE ready")
+    log.log("ble", result.message)
+    refreshAndEmitStatus()
+  }
+
+  @Synchronized
+  private fun deactivateBle() {
+    requestExecutionCancellation()
+    setExfilReflectionEnabled(false)
+    // Release held keys/buttons while the BLE session is still armed; the
+    // release path selects the transport from these flags.
+    releaseHeldInputBestEffort()
+    prefs.armed = false
+    // Keep the GATT server and the bonded host's CCCD state alive. A new
+    // server instance loses Windows' cached report subscriptions; re-arming
+    // this same server keeps the first-pair notification path working.
+    bleHid.suspendSession()
+    bleDetached = false
+    savedBleDetached = false
+    prefs.activeProfileId = null
+    prefs.activeRoleType = null
+    prefs.desiredRole = null
+    val next = statusRef.get().copy(
+      state = "IDLE",
+      desiredArmed = false,
+      activeProfileId = null,
+      activeRoleType = null,
+      message = null,
+      keyboardWriterReady = false,
+      mouseWriterReady = false,
+      deviceConnected = false,
+      pcConnected = false,
+      gadgetBound = false,
+      prepared = false,
+      inferredHostOs = null,
+      hostOsDetectionAvailable = false,
+      hostOsDetecting = false,
+      scriptVid = null,
+      scriptPid = null,
+      scriptAttackMode = null,
+      transport = "usb",
+      bleAdvertising = false,
+      bleConnected = false,
+      bleBonded = false,
+      bleDeviceName = null,
+      bleError = null,
+    )
+    statusRef.set(next)
+    emit(next)
+    stopForeground()
+    log.log("ble", "Bluetooth LE session disarmed")
+  }
+
+  /**
+   * Bluetooth LE status does not depend on configfs or a UDC. It reports the
+   * advertising/connection state and keeps the USB-specific fields empty.
+   */
+  private fun emitBleStatus(current: Status): Status {
+    hostOsObserver.stop()
+    val supported = BleHidServer.isSupported(context)
+    val enabled = BleHidServer.isEnabled(context)
+    val permitted = BleHidServer.hasPermissions(context)
+    val connected = bleHid.isConnected()
+    val advertising = bleHid.isAdvertisingOrPending()
+    val advertisingError = bleHid.advertisingErrorMessage()
+    val next = current.copy(
+      rootAvailable = current.rootAvailable || checkRoot(),
+      supportAvailable = supported,
+      usbRestorePhase = null,
+      udcList = emptyList(),
+      state = if (prefs.armed) "ACTIVE" else "IDLE",
+      activeProfileId = prefs.activeProfileId ?: "ble_hid",
+      activeRoleType = "ble_hid",
+      message = when {
+        !permitted -> "Bluetooth permissions are not granted"
+        !enabled -> "Bluetooth is turned off"
+        connected -> "Bluetooth LE host connected"
+        advertising -> "Bluetooth LE advertising"
+        advertisingError != null -> "Bluetooth LE: $advertisingError"
+        else -> "Bluetooth LE idle"
+      },
+      keyboardWriterReady = bleHid.isKeyboardReady(),
+      mouseWriterReady = bleHid.isReportReady(BleHidServer.ReportKind.MOUSE),
+      deviceConnected = connected,
+      pcConnected = connected,
+      udcState = null,
+      hostConfigurationRequestCount = 0,
+      desiredArmed = prefs.armed,
+      gadgetBound = false,
+      prepared = false,
+      inferredHostOs = bleHid.inferredHostOsName(),
+      hostOsDetectionAvailable = prefs.armed,
+      hostOsDetecting = bleHid.isHostOsDetecting(),
+      scriptVid = null,
+      scriptPid = null,
+      scriptAttackMode = if (bleDetached) 0 else 1,
+      scriptConfigurationRequestCount = 0,
+      transport = "ble",
+      bleSupported = supported,
+      bleEnabled = enabled,
+      blePermissionGranted = permitted,
+      bleAdvertising = advertising,
+      bleConnected = connected,
+      bleBonded = bleHid.isBonded(),
+      bleDeviceName = bleHid.connectedSummary(),
+      bleError = advertisingError,
+    )
+    statusRef.set(next)
+    emit(next)
+    if (connected && bleHid.isHostOsDetecting()) scheduleBleHostOsRefresh()
+    return next
+  }
+
+  /**
+   * The BLE classifier settles a short time after the host's last GATT write.
+   * Re-emit status until it is decisive so the dashboard can show the same
+   * inferred host OS line as the USB transport.
+   */
+  private fun scheduleBleHostOsRefresh() {
+    if (bleOsRefreshScheduled) return
+    bleOsRefreshScheduled = true
+    main.postDelayed({
+      bleOsRefreshScheduled = false
+      if (bleTransportActive()) refreshAndEmitStatus()
+    }, 350L)
+  }
+
+  private fun bleTransportActive(): Boolean = bleSession && prefs.armed
+
+  private fun handleBleLedReport(bits: Int) {
+    val current = bits and 0x07
+    val previous: Int?
+    synchronized(bleLedLock) {
+      previous = hostLockBits
+      hostLockBits = current
+      hostLockReadAtMs = System.currentTimeMillis()
+      hostLockReplySeen = true
+    }
+    val packer = bleReflectionPacker
+    if (packer != null && previous != null) {
+      val changed = previous xor current
+      if (changed and 0x01 != 0) packer.addBit(1) // NumLock = 1
+      if (changed and 0x02 != 0) packer.addBit(0) // CapsLock = 0
+    }
   }
 
   private fun setArming(message: String?) {
@@ -1169,6 +1444,10 @@ class GadgetManager(
 
   @Synchronized
   fun deactivate() {
+    if (bleSession) {
+      deactivateBle()
+      return
+    }
     val wasDetached = attackModeDetached || prefs.attackModeDetached
     // Capture the controller before restoreStockUsb() clears session artifacts.
     val detachedGadgetDir = prefs.pendingGadgetDir ?: prefs.activeGadgetDir
@@ -1417,8 +1696,26 @@ class GadgetManager(
     log.log("test", "Mouse report dx=$dx dy=$dy wheel=$wheel buttons=$buttons")
   }
 
+  private fun bleReportUnavailable(): HidWriteException {
+    return if (bleHid.isConnected()) {
+      HidWriteException("BLE_REPORTS_NOT_READY", "Bluetooth LE host has not enabled reports")
+    } else {
+      HidWriteException("BLE_NOT_CONNECTED", "Bluetooth LE host is not connected")
+    }
+  }
+
   internal fun sendMouseReport(buttons: Int, dx: Int, dy: Int, wheel: Int) {
     requireReportsAllowed()
+    if (bleTransportActive()) {
+      if (!bleHid.waitForReportReady(BleHidServer.ReportKind.MOUSE, hidActiveGraceMs)) {
+        throw bleReportUnavailable()
+      }
+      if (!bleHid.sendMouse(buttons, dx, dy, wheel)) {
+        throw HidWriteException("BLE_WRITE_FAILED", "Could not send the Bluetooth LE mouse report")
+      }
+      mouseButtonsMayBeHeld = buttons != 0
+      return
+    }
     val path = prefs.activeMouseDev ?: throw IllegalStateException("Mouse HID device not available")
     val report = byteArrayOf(
       0x01,
@@ -1432,10 +1729,20 @@ class GadgetManager(
 
   fun testKeyboardKey(keyLabel: String) {
     requireReportsAllowed()
-    val path = prefs.activeKeyboardDev ?: throw IllegalStateException("Keyboard HID device not available")
     val trimmed = keyLabel.trimEnd('\r')
     if (trimmed.isEmpty()) return
     val code = HidSpec.keyCodeFor(trimmed)
+    if (bleTransportActive()) {
+      if (code != null) {
+        writeKeyboardTapWithMods(0, code)
+        log.log("test", "Keyboard key=$trimmed code=0x${Integer.toHexString(code)} over Bluetooth LE")
+      } else {
+        typeString(trimmed)
+        log.log("test", "Keyboard test sent over Bluetooth LE (${trimmed.length} chars)")
+      }
+      return
+    }
+    val path = prefs.activeKeyboardDev ?: throw IllegalStateException("Keyboard HID device not available")
     if (code != null) {
       writeKeyboardTap(path, mods = 0x00, key = code)
       log.log("test", "Keyboard key=$trimmed code=0x${Integer.toHexString(code)}")
@@ -1453,6 +1760,14 @@ class GadgetManager(
     shouldCancel: (() -> Boolean)? = null,
   ) {
     requireReportsAllowed()
+    if (bleTransportActive()) {
+      if (!bleHid.waitForReportReady(BleHidServer.ReportKind.KEYBOARD, hidActiveGraceMs)) {
+        throw bleReportUnavailable()
+      }
+      typeTextBle(text, delayMs, extraModifiers, extraKeys, shouldCancel)
+      log.log("type", "String sent over Bluetooth LE (len=${text.length}, delay=${delayMs}ms per char)")
+      return
+    }
     val path = prefs.activeKeyboardDev ?: throw IllegalStateException("Keyboard HID device not available")
     if (delayMs > 0 || jitterEnabledNow()) {
       typeTextWithDelay(path, text, delayMs, extraModifiers, extraKeys, shouldCancel)
@@ -1460,6 +1775,89 @@ class GadgetManager(
       typeText(path, text, extraModifiers, extraKeys, shouldCancel)
     }
     log.log("type", "String sent (len=${text.length}, delay=${delayMs}ms per char)")
+  }
+
+  /**
+   * BLE strings are sent report by report: the connection interval and host
+   * report processing are slower than a raw USB HID write, so each press and
+   * release is paced instead of being batched into one kernel write.
+   */
+  private fun typeTextBle(
+    text: String,
+    delayMs: Int,
+    extraModifiers: Int,
+    extraKeys: List<Int>,
+    shouldCancel: (() -> Boolean)?,
+  ) {
+    for (ch in text) {
+      if (shouldCancel?.invoke() == true) return
+      val stroke = keyboardMapper.getStrokeForChar(ch)
+      if (stroke != null) {
+        val reports = ArrayList<ByteArray>(5)
+        reports.add(keyboardReport(extraModifiers, extraKeys))
+        addStrokeReports(reports, stroke, extraModifiers, extraKeys)
+        sendBleKeyboardReports(reports)
+      } else {
+        typeBleFallback(ch, extraModifiers, extraKeys, shouldCancel)
+      }
+      val waitMs = jitteredDelayMs(delayMs)
+      if (waitMs > 0 && !sleepCancellable(waitMs.toLong(), shouldCancel)) return
+    }
+  }
+
+  private fun typeBleFallback(
+    ch: Char,
+    extraModifiers: Int,
+    extraKeys: List<Int>,
+    shouldCancel: (() -> Boolean)?,
+  ) {
+    if (shouldCancel?.invoke() == true) return
+    val composed = ArrayList<KeyStroke>(2)
+    if (addComposedUnicodeStrokes(ch, composed)) {
+      val reports = ArrayList<ByteArray>(1 + composed.size * 4)
+      reports.add(keyboardReport(extraModifiers, extraKeys))
+      for (stroke in composed) addStrokeReports(reports, stroke, extraModifiers, extraKeys)
+      sendBleKeyboardReports(reports)
+      return
+    }
+    when (unicodeFallbackMode) {
+      "skip" -> return
+      "warn" -> {
+        val label = if (ch.code in 32..126) ch.toString() else "U+${ch.code.toString(16)}"
+        log.log("kbd", "Skipping unsupported char: $label")
+      }
+      "ascii" -> {
+        val ascii = transliterateToAscii(ch)
+        val out = if (ascii.isEmpty()) "?" else ascii
+        for (c in out) {
+          if (shouldCancel?.invoke() == true) return
+          val stroke = keyboardMapper.getStrokeForChar(c) ?: continue
+          val reports = ArrayList<ByteArray>(5)
+          reports.add(keyboardReport(extraModifiers, extraKeys))
+          addStrokeReports(reports, stroke, extraModifiers, extraKeys)
+          sendBleKeyboardReports(reports)
+        }
+      }
+    }
+  }
+
+  private fun sendBleKeyboardReports(
+    reports: List<ByteArray>,
+    requestedHoldUs: Int = DEFAULT_KEY_HOLD_US,
+  ) {
+    if (reports.isEmpty()) return
+    val delaysUs = keyboardTiming.delaysFor(reports.size, requestedHoldUs)
+    for ((index, report) in reports.withIndex()) {
+      if (!bleHid.sendKeyboardReport(report)) {
+        throw HidWriteException("BLE_WRITE_FAILED", "Could not send the Bluetooth LE keyboard report")
+      }
+      if (index != reports.lastIndex) {
+        val delayUs = delaysUs.getOrNull(index) ?: 0
+        val gapMs = maxOf(BLE_MIN_REPORT_GAP_MS, delayUs.toLong() / 1000)
+        if (!sleepCancellable(gapMs, null)) return
+      }
+    }
+    keyboardMayBeHeld = reports.last().any { it != 0.toByte() }
   }
 
   private fun typeTextWithDelay(
@@ -1506,6 +1904,16 @@ class GadgetManager(
     extraKeys: List<Int> = emptyList(),
   ) {
     requireReportsAllowed()
+    if (bleTransportActive()) {
+      if (!bleHid.waitForReportReady(BleHidServer.ReportKind.KEYBOARD, hidActiveGraceMs)) {
+        throw bleReportUnavailable()
+      }
+      val baseline = keyboardReport(heldModifiers, extraKeys)
+      val down = keyboardPressReport(mods, key, extraKeys)
+      sendBleKeyboardReports(listOf(baseline, down, baseline))
+      log.log("test", "Keyboard mods=0x${Integer.toHexString(mods)} key=0x${Integer.toHexString(key)} over Bluetooth LE")
+      return
+    }
     val path = prefs.activeKeyboardDev ?: throw IllegalStateException("Keyboard HID device not available")
     writeKeyboardTap(
       path,
@@ -1519,16 +1927,29 @@ class GadgetManager(
 
   fun testCtrlAltDel() {
     requireReportsAllowed()
-    val path = prefs.activeKeyboardDev ?: throw IllegalStateException("Keyboard HID device not available")
     val mods = 0x01 or 0x04
     val del = HidSpec.keyCodeFor("DELETE") ?: 0x4C
+    if (bleTransportActive()) {
+      writeKeyboardTapWithMods(mods, del)
+      log.log("test", "Ctrl+Alt+Del sent over Bluetooth LE")
+      return
+    }
+    val path = prefs.activeKeyboardDev ?: throw IllegalStateException("Keyboard HID device not available")
     writeKeyboardTap(path, mods = mods, key = del, requestedHoldUs = 12000)
     log.log("test", "Ctrl+Alt+Del sent")
   }
 
   fun sendMediaKey(code: String): Boolean {
-    if (!prefs.armed || !statusRef.get().gadgetBound) return false
     val usage = mediaUsage(code) ?: return false
+    if (bleTransportActive()) {
+      if (!bleHid.waitForReportReady(BleHidServer.ReportKind.CONSUMER, hidActiveGraceMs)) return false
+      if (!bleHid.sendConsumer(usage)) return false
+      Thread.sleep(BLE_MEDIA_PRESS_MS)
+      if (!bleHid.sendConsumer(0)) return false
+      log.log("media", "Media key $code sent over Bluetooth LE (usage=0x${Integer.toHexString(usage)})")
+      return true
+    }
+    if (!prefs.armed || !statusRef.get().gadgetBound) return false
     if (!waitForActive(hidActiveGraceMs)) return false
     val path = prefs.activeMediaDev ?: return false
     val press = byteArrayOf(
@@ -1549,6 +1970,11 @@ class GadgetManager(
    * GLOBE, which holds the Fn/Globe key while tapping a keyboard key.
    */
   fun writeConsumerReport(usage: Int): Boolean {
+    if (bleTransportActive()) {
+      if (!prefs.armed) return false
+      if (!bleHid.waitForReportReady(BleHidServer.ReportKind.CONSUMER, hidActiveGraceMs)) return false
+      return bleHid.sendConsumer(usage and 0x3FF)
+    }
     if (!prefs.armed || !statusRef.get().gadgetBound) return false
     if (!waitForActive(hidActiveGraceMs)) return false
     val path = prefs.activeMediaDev ?: return false
@@ -1570,6 +1996,9 @@ class GadgetManager(
    * tight loop. `force` is used by waits and by SAVE/RESTORE.
    */
   internal fun scriptLockBits(force: Boolean = false): Int? {
+    if (bleTransportActive()) {
+      synchronized(bleLedLock) { return hostLockBits }
+    }
     val now = System.currentTimeMillis()
     if (!force && hostLockBits != null && now - hostLockReadAtMs < 100) return hostLockBits
     synchronized(lockReadLock) {
@@ -1625,6 +2054,25 @@ class GadgetManager(
    * reference encoders. ScrollLock terminates the transmission and is not data.
    */
   internal fun setExfilReflectionEnabled(enabled: Boolean): Boolean {
+    if (bleTransportActive()) {
+      synchronized(exfilReflectionLock) {
+        if (enabled) {
+          if (bleReflectionPacker == null) {
+            bleReflectionPacker = ReflectionBitPacker(::appendReflectionByte)
+          }
+          log.log("exfil", "Keystroke reflection enabled over Bluetooth LE")
+        } else {
+          val packer = bleReflectionPacker
+          bleReflectionPacker = null
+          val pending = packer?.pendingBits() ?: 0
+          if (pending > 0) {
+            log.log("exfil", "Reflection ended with $pending pending bits dropped")
+          }
+          log.log("exfil", "Keystroke reflection disabled")
+        }
+        return true
+      }
+    }
     synchronized(exfilReflectionLock) {
       return if (enabled) {
         startExfilReflectionLocked()
@@ -1950,6 +2398,11 @@ class GadgetManager(
   /** SAVE_ATTACKMODE: remember the current mode and identity for this session. */
   @Synchronized
   fun saveAttackMode(): Boolean {
+    if (bleTransportActive()) {
+      savedBleDetached = bleDetached
+      log.log("attackmode", "Saved the Bluetooth LE attack mode")
+      return true
+    }
     val baseline = attackModeBaselineIdentity() ?: return false
     savedAttackModeIdentity = attackModeIdentity ?: baseline
     savedAttackModeDetached = attackModeDetached
@@ -1961,6 +2414,11 @@ class GadgetManager(
   /** RESTORE_ATTACKMODE: reapply the last SAVE_ATTACKMODE state. */
   @Synchronized
   fun restoreAttackMode(): Boolean {
+    if (bleTransportActive()) {
+      if (!setAttackModeDetached(savedBleDetached)) return false
+      log.log("attackmode", "Restored the Bluetooth LE attack mode")
+      return true
+    }
     if (savedAttackModeIdentity == null) {
       log.logError("attackmode", "No USB attack mode has been saved")
       return false
@@ -1984,6 +2442,21 @@ class GadgetManager(
     if (!prefs.armed) {
       log.logError("attackmode", "Session is not armed")
       return false
+    }
+    if (bleTransportActive()) {
+      if (detached == bleDetached) return true
+      if (detached) {
+        if (!bleHid.pauseForAttackModeOff()) return false
+      } else {
+        if (!bleHid.resumeAdvertising()) return false
+      }
+      bleDetached = detached
+      log.log(
+        "attackmode",
+        if (detached) "Bluetooth LE advertising stopped" else "Bluetooth LE advertising resumed",
+      )
+      refreshAndEmitStatus()
+      return true
     }
     val gadgetDir = prefs.pendingGadgetDir ?: prefs.activeGadgetDir ?: run {
       log.logError("attackmode", "No TapDucky gadget is prepared")
@@ -2022,19 +2495,50 @@ class GadgetManager(
     return true
   }
 
+  fun isBleTransportActive(): Boolean = bleTransportActive()
+
+  /**
+   * ATTACKMODE inside a Bluetooth LE session: HID is already the transport,
+   * OFF stops advertising and drops the host, and USB-only operands are
+   * accepted but ignored with a log entry.
+   */
+  @Synchronized
+  internal fun applyBleAttackMode(spec: AttackModeSpec): Boolean {
+    if (!bleTransportActive()) return false
+    if (spec.wantStorage) {
+      log.log("attackmode", "STORAGE is not available over Bluetooth LE; keeping HID")
+    }
+    if (spec.unsupportedComposite) {
+      log.log("attackmode", "Composite ATTACKMODE modes are not available over Bluetooth LE")
+    }
+    if (spec.vid != null || spec.pid != null || spec.vidVariable != null ||
+      spec.pidVariable != null || spec.vidRandom || spec.pidRandom ||
+      spec.manufacturer != null || spec.product != null || spec.serial != null ||
+      spec.manufacturerRandom || spec.productRandom || spec.serialRandom
+    ) {
+      log.log("attackmode", "USB identity operands are ignored over Bluetooth LE")
+    }
+    return setAttackModeDetached(spec.wantOff)
+  }
+
   fun restoreHostLockState() {
     val saved = savedHostLockBits ?: return
     val current = scriptLockBits(force = true) ?: return
-    val path = prefs.activeKeyboardDev ?: return
     val changed = saved xor current
     val toggles = listOf(
       0x02 to (HidSpec.keyCodeFor("CAPSLOCK") ?: 0x39),
       0x01 to (HidSpec.keyCodeFor("NUMLOCK") ?: 0x53),
       0x04 to (HidSpec.keyCodeFor("SCROLLLOCK") ?: 0x47),
     )
+    val ble = bleTransportActive()
+    val path = if (ble) null else prefs.activeKeyboardDev ?: return
     for ((bit, keyCode) in toggles) {
       if (changed and bit == 0) continue
-      writeKeyboardTap(path, mods = 0, key = keyCode)
+      if (ble) {
+        writeKeyboardTapWithMods(0, keyCode)
+      } else {
+        writeKeyboardTap(path!!, mods = 0, key = keyCode)
+      }
       Thread.sleep(50)
     }
   }
@@ -2248,6 +2752,7 @@ class GadgetManager(
   }
 
   private fun startUdcPolling() {
+    if (bleSession) return
     polling = true
     scheduleUdcPoll(0)
   }
@@ -2266,6 +2771,10 @@ class GadgetManager(
 
   @Synchronized
   private fun pollUsbSession() {
+    // The UDC poller is started by the USB path and keeps rescheduling. A BLE
+    // session owns the status snapshot; letting the poller run would replace
+    // it with a USB view and could prepare a USB gadget mid-session.
+    if (bleSession) return
     val current = statusRef.get()
     val next = readPhysicalStatus(current)
     if (next != current) {
@@ -2337,6 +2846,16 @@ class GadgetManager(
 
   fun writeKeyboardReport(mods: Int, keys: List<Int>) {
     requireReportsAllowed()
+    if (bleTransportActive()) {
+      if (!bleHid.waitForReportReady(BleHidServer.ReportKind.KEYBOARD, hidActiveGraceMs)) {
+        throw bleReportUnavailable()
+      }
+      if (!bleHid.sendKeyboard(mods, keys)) {
+        throw HidWriteException("BLE_WRITE_FAILED", "Could not send the Bluetooth LE keyboard report")
+      }
+      keyboardMayBeHeld = keys.isNotEmpty() || mods != 0
+      return
+    }
     if (!waitForActive(hidActiveGraceMs)) {
       throw HidWriteException("HID_NOT_ACTIVE", "Gadget is not active")
     }
@@ -2374,16 +2893,40 @@ class GadgetManager(
   }
 
   fun isHostConnected(): Boolean {
+    if (bleTransportActive()) return bleHid.isConnected()
     return statusRef.get().deviceConnected
   }
 
   internal fun readScriptUsbVariable(name: String): Int? {
     val status = statusRef.get()
     return when (name) {
-      DuckyScriptHostOs.variable -> DuckyScriptHostOs.encode(
-        status.inferredHostOs.takeIf { status.desiredArmed && status.deviceConnected },
-      )
-      "\$_CURRENT_ATTACKMODE" -> if (attackModeDetached) 0 else status.scriptAttackMode
+      DuckyScriptHostOs.variable -> {
+        // Read the BLE classifier live: its settle window can complete after
+        // the last emitted status snapshot, and a stale snapshot would report
+        // UNKNOWN to the payload. Never fall back to the USB snapshot while
+        // the BLE server owns the session: that snapshot can still carry a
+        // host OS inferred from an earlier USB connection.
+        val bleOwnsSession = bleSession && prefs.armed
+        val live = if (bleOwnsSession) bleHid.inferredHostOsName() else null
+        val inferred = if (bleOwnsSession) {
+          live.takeIf { bleHid.isConnected() }
+        } else {
+          status.inferredHostOs.takeIf { status.desiredArmed && status.deviceConnected }
+        }
+        Log.i(
+          "TapDuckyBle",
+          "Script OS read: ble=$bleOwnsSession connected=${bleHid.isConnected()} " +
+            "live=$live statusOs=${status.inferredHostOs} chosen=$inferred",
+        )
+        DuckyScriptHostOs.encode(inferred)
+      }
+      "\$_CURRENT_ATTACKMODE" -> if (bleTransportActive()) {
+        if (bleDetached) 0 else 1
+      } else if (attackModeDetached) {
+        0
+      } else {
+        status.scriptAttackMode
+      }
       "\$_STORAGE_ACTIVE" -> if (attackModeStorage) 1 else 0
       "\$_CURRENT_VID" -> status.scriptVid
       "\$_CURRENT_PID" -> status.scriptPid
@@ -2432,6 +2975,13 @@ class GadgetManager(
 
   internal fun isScriptHostOsPending(): Boolean {
     val status = statusRef.get()
+    if (bleSession) {
+      // Query the live classifier so DETECT_OS stops as soon as the settle
+      // window completes; there is no UDC polling loop to refresh status.
+      // Use the in-memory session flags, not the status snapshot: the latter
+      // can briefly describe the previous USB session right after arming.
+      return prefs.armed && (!bleHid.isConnected() || bleHid.isHostOsDetecting())
+    }
     return status.desiredArmed && status.hostOsDetectionAvailable &&
       (!status.deviceConnected || status.hostOsDetecting)
   }
@@ -2443,19 +2993,28 @@ class GadgetManager(
   fun isHostAttached(): Boolean = hostAttachedNow() != false
 
   fun isUdcConfigured(): Boolean {
+    if (bleTransportActive()) return false
     return statusRef.get().deviceConnected
   }
 
-  fun isKeyboardWriterReady(): Boolean = statusRef.get().keyboardWriterReady
+  fun isKeyboardWriterReady(): Boolean =
+    if (bleTransportActive()) bleHid.isKeyboardReady() else statusRef.get().keyboardWriterReady
 
-  fun isMouseWriterReady(): Boolean = statusRef.get().mouseWriterReady
+  fun isMouseWriterReady(): Boolean =
+    if (bleTransportActive()) {
+      bleHid.isReportReady(BleHidServer.ReportKind.MOUSE)
+    } else {
+      statusRef.get().mouseWriterReady
+    }
 
-  fun isActive(): Boolean = statusRef.get().gadgetBound
+  fun isActive(): Boolean =
+    if (bleTransportActive()) true else statusRef.get().gadgetBound
 
   private fun requireReportsAllowed() {
     if (!prefs.armed) {
       throw HidWriteException("SESSION_DISARMED", "Session is not armed")
     }
+    if (bleTransportActive()) return
     val status = statusRef.get()
     if (!status.gadgetBound) {
       throw HidWriteException("HID_NOT_READY", status.message ?: "USB HID is still being prepared")
@@ -2489,6 +3048,26 @@ class GadgetManager(
   @Synchronized
   internal fun releaseHeldInputBestEffort(): Boolean {
     if (!keyboardMayBeHeld && !mouseButtonsMayBeHeld) return true
+    // Use the server flag rather than bleTransportActive(): disarm clears
+    // prefs.armed before the release runs, and going through the USB branch
+    // would leave a BLE host holding the key or mouse button.
+    if (bleSession) {
+      try {
+        if (keyboardMayBeHeld) {
+          keyboardMayBeHeld = !bleHid.sendKeyboard(0, emptyList())
+        }
+        if (mouseButtonsMayBeHeld) {
+          mouseButtonsMayBeHeld = !bleHid.sendMouse(0, 0, 0, 0)
+        }
+        if (keyboardMayBeHeld || mouseButtonsMayBeHeld) {
+          log.logError("hid", "Could not send all Bluetooth LE release reports")
+        }
+        return !keyboardMayBeHeld && !mouseButtonsMayBeHeld
+      } catch (t: Exception) {
+        log.logError("hid", "Could not release held Bluetooth LE input: ${t.message}")
+        return false
+      }
+    }
     try {
       val dir = prefs.activeGadgetDir ?: return false
       val probe = probeSavedSession(dir) as? SessionProbe.Bound ?: return false

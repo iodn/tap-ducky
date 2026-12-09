@@ -54,9 +54,31 @@ class _HidStatus extends HidStatusController {
     deviceConnected: false,
   );
 
+  void connectBle({bool detecting = false}) {
+    state = state.copyWith(
+      sessionArmed: true,
+      transport: 'ble',
+      activeProfileType: 'ble_hid',
+      deviceConnected: true,
+      pcConnected: true,
+      bleConnected: true,
+      keyboardWriterReady: true,
+      bleDeviceName: 'Test PC (AA:BB:CC:DD:EE:FF)',
+      inferredHostOs: detecting ? HostOs.unknown : HostOs.windows,
+      hostOsDetectionAvailable: true,
+      hostOsDetecting: detecting,
+    );
+  }
+
   @override
-  Future<void> activateMouse() async {
-    armedProfile = 'mouse';
+  Future<void> activateComposite() async {
+    armedProfile = 'composite';
+    state = state.copyWith(sessionArmed: true);
+  }
+
+  @override
+  Future<void> activateBle() async {
+    armedProfile = 'ble';
     state = state.copyWith(sessionArmed: true);
   }
 }
@@ -81,6 +103,15 @@ class _Settings extends AppSettingsController {
       state.requireValue.copyWith(lastProfileType: profileType),
     );
   }
+
+  @override
+  Future<void> setBleAdvertisedName(String raw) async {
+    state = AsyncData(
+      state.requireValue.copyWith(
+        bleAdvertisedName: AppSettings.normalizeBleAdvertisedName(raw),
+      ),
+    );
+  }
 }
 
 class _Layouts extends AdvancedSettingsController {
@@ -89,6 +120,36 @@ class _Layouts extends AdvancedSettingsController {
 
   void select(String id) {
     state = AsyncData(state.requireValue.copyWith(keyboardLayout: id));
+  }
+
+  @override
+  Future<void> applyUsbIdentity({
+    required String vid,
+    required String pid,
+    required String manufacturer,
+    required String product,
+  }) async {
+    state = AsyncData(
+      state.requireValue.copyWith(
+        defaultVid: vid,
+        defaultPid: pid,
+        defaultManufacturer: manufacturer,
+        defaultProduct: product,
+      ),
+    );
+  }
+
+  @override
+  Future<void> resetUsbIdentity() async {
+    final defaults = AdvancedSettings.defaults();
+    state = AsyncData(
+      state.requireValue.copyWith(
+        defaultVid: defaults.defaultVid,
+        defaultPid: defaults.defaultPid,
+        defaultManufacturer: '',
+        defaultProduct: '',
+      ),
+    );
   }
 }
 
@@ -330,63 +391,110 @@ void main() {
     expect(find.byIcon(Icons.refresh), findsOneWidget);
   });
 
-  testWidgets('general Settings no longer offers a separate USB reference', (tester) async {
-    await _pumpScreen(tester, const SettingsScreen(), size: const Size(390, 740));
-    await tester.enterText(find.byType(TextField), 'USB ID reference');
+  testWidgets('Bluetooth settings edit the advertised name', (tester) async {
+    final settings = _Settings();
+    await _pumpScreen(
+      tester,
+      const SettingsScreen(),
+      size: const Size(390, 740),
+      settings: settings,
+    );
+    await tester.enterText(find.byType(TextField), 'Bluetooth');
     await tester.pumpAndSettle();
-    expect(find.byWidgetPredicate((widget) => widget is Text && widget.data == 'USB ID reference'), findsNothing);
-    expect(find.text('Advanced'), findsOneWidget);
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is Text && widget.data == 'Bluetooth device',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Advertised name'), findsOneWidget);
+    expect(find.text('TapDucky'), findsOneWidget);
+    await tester.tap(find.text('Advertised name'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Ducky Pen');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(settings.state.requireValue.bleAdvertisedName, 'Ducky Pen');
+    expect(find.text('Ducky Pen'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Advanced Settings groups shortcuts and USB lookup can copy IDs', (tester) async {
-    final copies = <String>[];
-    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method == 'Clipboard.setData') {
-        copies.add((call.arguments as Map)['text'] as String);
-      }
-      return null;
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+  testWidgets('USB & HID settings hold layout, controller, and identity', (
+    tester,
+  ) async {
+    await _pumpScreen(tester, const SettingsScreen(), size: const Size(390, 740));
+    await tester.enterText(find.byType(TextField), 'identity');
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is Text && widget.data == 'USB & HID',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Keyboard layout'), findsOneWidget);
+    expect(find.text('USB controller'), findsOneWidget);
+    expect(find.text('USB identity'), findsOneWidget);
+    expect(find.text('TapDucky default · 0x1D6B:0x0104'), findsOneWidget);
+    expect(find.text('Arm session'), findsNothing);
+    expect(find.text('Disarm session'), findsNothing);
+    expect(find.text('Device diagnostics'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('USB identity picker applies a product to the USB gadget', (
+    tester,
+  ) async {
+    final layouts = _Layouts();
+    await _pumpScreen(
+      tester,
+      const SettingsScreen(),
+      size: const Size(390, 740),
+      layouts: layouts,
+      usbDb: _UsbReferenceDb(),
+    );
+    await tester.enterText(find.byType(TextField), 'identity');
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is Text && widget.data == 'USB & HID',
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('USB identity'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'sample adapter');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.text('USB Adapter'), findsOneWidget);
+    expect(find.textContaining('0x1234:0xABCD'), findsWidgets);
+    await tester.tap(find.text('USB Adapter'));
+    await tester.pumpAndSettle();
+    expect(find.text('USB identity updated'), findsOneWidget);
+    expect(find.text('Sample · USB Adapter · 0x1234:0xABCD'), findsOneWidget);
+    final settings = layouts.state.requireValue;
+    expect(settings.defaultVid, '0x1234');
+    expect(settings.defaultPid, '0xABCD');
+    expect(settings.defaultManufacturer, 'Sample');
+    expect(settings.defaultProduct, 'USB Adapter');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Advanced settings keep presets and shortcuts only', (
+    tester,
+  ) async {
     await _pumpScreen(
       tester,
       const AdvancedSettingsScreen(),
       size: const Size(320, 640),
-      usbDb: _UsbReferenceDb(),
     );
-    expect(find.text('Keyboard layout'), findsOneWidget);
-    expect(find.text('USB controller'), findsOneWidget);
+    expect(find.text('Keyboard layout'), findsNothing);
+    expect(find.text('USB controller'), findsNothing);
+    expect(find.text('USB ID reference'), findsNothing);
     expect(find.text('Add preset'), findsNothing);
     await tester.scrollUntilVisible(find.text('Command presets'), 160);
     await tester.tap(find.text('Command presets'));
     await tester.pumpAndSettle();
     expect(find.text('Add preset'), findsOneWidget);
-
-    final list = tester.state<ScrollableState>(find.byType(Scrollable).first);
-    list.position.jumpTo(0);
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('USB ID reference').hitTestable(), 120);
-    await tester.tap(find.text('USB ID reference'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('keep Android'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'sample adapter');
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pumpAndSettle();
-    expect(find.text('USB Adapter'), findsOneWidget);
-    expect(find.textContaining('0x1234:0xABCD'), findsOneWidget);
-    await tester.tap(find.byTooltip('Copy VID:PID'));
-    await tester.pumpAndSettle();
-    expect(find.text('Copied 0x1234:0xABCD'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 2));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('USB Adapter'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Copy Vendor ID (VID)'));
-    await tester.pumpAndSettle();
-    expect(copies, ['0x1234:0xABCD', '0x1234']);
-    await tester.tap(find.byTooltip('Clear search'));
-    await tester.pumpAndSettle();
-    expect(find.text('USB Adapter'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -403,6 +511,22 @@ void main() {
     await tester.enterText(search, r'$_random_uint16');
     await tester.pumpAndSettle();
     expect(find.textContaining(r'$_RANDOM_UINT16', findRichText: true), findsWidgets);
+
+    for (final query in [
+      r'$_HOST_OS',
+      'KEYCODE',
+      'WAIT_FOR_STORAGE_INACTIVITY',
+      'IF_DEFINED_TRUE',
+      'Low-level HID',
+    ]) {
+      await tester.enterText(search, query);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('No matching entries.'),
+        findsNothing,
+        reason: 'reference search should find $query',
+      );
+    }
 
     await tester.enterText(search, 'zz-no-such-entry');
     await tester.pumpAndSettle();
@@ -433,7 +557,7 @@ void main() {
     await tester.tap(find.text('Internal variables').hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('Hak5 variables'), findsOneWidget);
-    expect(find.text('Writable (22)'), findsOneWidget);
+    expect(find.text('Writable (23)'), findsOneWidget);
     expect(find.text('Unavailable (0)'), findsOneWidget);
     await tester.tap(find.text('Read-only (26)'));
     await tester.pumpAndSettle();
@@ -512,23 +636,23 @@ void main() {
     await tester.pumpAndSettle();
 
     final sheet = find.byType(BottomSheet);
-    final mouse = find.widgetWithText(
+    final bluetooth = find.widgetWithText(
       RadioListTile<GadgetProfileType>,
-      'Mouse',
+      'Bluetooth',
     );
     final confirm = find.widgetWithText(FilledButton, 'Arm');
-    await Scrollable.ensureVisible(tester.element(mouse));
+    await Scrollable.ensureVisible(tester.element(bluetooth));
     await tester.pumpAndSettle();
-    expect(tester.getSize(mouse).height, greaterThanOrEqualTo(48));
+    expect(tester.getSize(bluetooth).height, greaterThanOrEqualTo(48));
     expect(tester.getSize(sheet).width, greaterThanOrEqualTo(600));
     expect(confirm.hitTestable(), findsOneWidget);
 
-    await tester.tap(mouse);
+    await tester.tap(bluetooth);
     await tester.pumpAndSettle();
     final selected = tester.widget<RadioGroup<GadgetProfileType>>(
       find.byType(RadioGroup<GadgetProfileType>),
     );
-    expect(selected.groupValue, GadgetProfileType.mouse);
+    expect(selected.groupValue, GadgetProfileType.bluetooth);
 
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
@@ -555,23 +679,23 @@ void main() {
     final group = find.byType(RadioGroup<GadgetProfileType>);
     expect(
       tester.widget<RadioGroup<GadgetProfileType>>(group).groupValue,
-      GadgetProfileType.keyboard,
+      GadgetProfileType.usb,
     );
 
-    final mouse = find.widgetWithText(
+    final bluetooth = find.widgetWithText(
       RadioListTile<GadgetProfileType>,
-      'Mouse',
+      'Bluetooth',
     );
-    await tester.ensureVisible(mouse);
-    await tester.tap(mouse);
+    await tester.ensureVisible(bluetooth);
+    await tester.tap(bluetooth);
     await tester.pumpAndSettle();
     expect(hid.armedProfile, isNull);
     expect(settings.savedProfile, 'keyboard');
 
     await tester.tap(find.widgetWithText(FilledButton, 'Arm'));
     await tester.pumpAndSettle();
-    expect(hid.armedProfile, 'mouse');
-    expect(settings.savedProfile, 'mouse');
+    expect(hid.armedProfile, 'ble');
+    expect(settings.savedProfile, 'bluetooth');
     expect(find.text('Disarm'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -591,13 +715,48 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Host OS · Windows'), findsOneWidget);
-    expect(find.byTooltip('Automatically inferred from USB'), findsOneWidget);
+    expect(
+      find.byTooltip('Automatically inferred from the connected host'),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.usb), findsWidgets);
 
     hid.connectHost(ready: false, detectionAvailable: false);
     await tester.pumpAndSettle();
     expect(find.text('USB host connected · HID pending'), findsOneWidget);
+    expect(find.byIcon(Icons.usb), findsWidgets);
     expect(find.text('Host OS · Detection unavailable'), findsOneWidget);
     expect(find.text('Host OS · Windows'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('armed Bluetooth session shows its inferred host OS', (
+    tester,
+  ) async {
+    final hid = _HidStatus();
+    await _pumpScreen(
+      tester,
+      const DashboardScreen(),
+      size: const Size(320, 568),
+      hid: hid,
+    );
+
+    hid.connectBle(detecting: true);
+    await tester.pumpAndSettle();
+    expect(find.text('Detecting host OS…'), findsOneWidget);
+    expect(find.text('Test PC (AA:BB:CC:DD:EE:FF)'), findsOneWidget);
+    expect(find.byIcon(Icons.bluetooth_connected), findsOneWidget);
+    expect(find.byIcon(Icons.bluetooth), findsOneWidget);
+
+    hid.connectBle();
+    await tester.pumpAndSettle();
+    expect(find.text('Host OS · Windows'), findsOneWidget);
+    expect(find.byIcon(Icons.bluetooth_connected), findsOneWidget);
+    expect(find.byIcon(Icons.usb), findsNothing);
+    expect(
+      find.byTooltip('Automatically inferred from the connected host'),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 

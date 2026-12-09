@@ -6,8 +6,8 @@ import org.junit.Test
 
 class DuckyScriptHostOsTest {
   @Test
-  fun keepsTapDuckyNumericOsValuesStable() {
-    val names = listOf("UNKNOWN", "WINDOWS", "MACOS", "LINUX", "CHROMEOS", "ANDROID", "IOS")
+  fun matchesDuckyScriptMk2NumericOsValues() {
+    val names = listOf("UNKNOWN", "WINDOWS", "MACOS", "LINUX", "ANDROID", "IOS", "CHROMEOS")
     for ((value, name) in names.withIndex()) {
       assertEquals(value, DuckyScriptHostOs.constant(name))
       assertEquals(value, DuckyScriptHostOs.encode(name))

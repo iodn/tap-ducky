@@ -172,7 +172,7 @@ class ExecutionController extends Notifier<ExecutionState> {
   }
 
   bool _effectiveHidSupported(AppSettings settings, HidStatus hid) {
-    if (hid.hidSupported) return true;
+    if (hid.hidSupported || hid.bleSupported) return true;
     if (kReleaseMode) return false;
     return settings.simulateHidSupported;
   }
@@ -616,7 +616,7 @@ class ExecutionController extends Notifier<ExecutionState> {
       return;
     }
 
-    if (!hid.sessionArmed || !hid.gadgetBound) {
+    if (!hid.sessionArmed || (!hid.gadgetBound && !hid.isBleActive)) {
       await _emitAndPersist(LogEntry(
         id: _uuid.v4(),
         timestamp: DateTime.now(),
@@ -810,7 +810,7 @@ class ExecutionController extends Notifier<ExecutionState> {
       return;
     }
 
-    if (!hid.sessionArmed || !hid.gadgetBound) {
+    if (!hid.sessionArmed || (!hid.gadgetBound && !hid.isBleActive)) {
       await _emitAndPersist(LogEntry(
         id: _uuid.v4(),
         timestamp: DateTime.now(),

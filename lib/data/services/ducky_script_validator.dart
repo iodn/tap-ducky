@@ -107,6 +107,7 @@ class DuckyScriptValidator {
     'HOME',
     'END',
     'INSERT',
+    'INS',
     'DELETE',
     'DEL',
     'BACKSPACE',
@@ -326,7 +327,9 @@ class DuckyScriptValidator {
     'EXFIL_DELAY',
     'ID',
     'BT_ID',
+    'BTID',
     'BLE_ID',
+    'BLEID',
     'SAVE_ATTACKMODE',
     'RESTORE_ATTACKMODE',
     'SAVE_HOST_KEYBOARD_LOCK_STATE',
@@ -498,12 +501,13 @@ class DuckyScriptValidator {
   static const int _commandOverheadMs = 3;
   static const int _maxScriptRepeats = 20000;
   static const _hostOsVariable = r'$_OS';
+  static const _hostDetectedOsVariable = r'$_HOST_OS';
   static const readOnlyHak5Variables = {
     r'$_CURRENT_VID', r'$_CURRENT_PID', r'$_CURRENT_ATTACKMODE', r'$_STORAGE_ACTIVE',
     r'$_CAPSLOCK_ON', r'$_NUMLOCK_ON', r'$_SCROLLLOCK_ON',
     r'$_SAVED_CAPSLOCK_ON', r'$_SAVED_NUMLOCK_ON', r'$_SAVED_SCROLLLOCK_ON',
-    r'$_RECEIVED_HOST_LOCK_LED_REPLY',
-    r'$_RANDOM_INT', r'$_RANDOM_SEED', r'$_RANDOM_LOWER_LETTER_KEYCODE',
+    r'$_RECEIVED_HOST_LOCK_LED_REPLY', _hostDetectedOsVariable,
+    r'$_RANDOM_INT', r'$_RANDOM_LOWER_LETTER_KEYCODE',
     r'$_RANDOM_UPPER_LETTER_KEYCODE', r'$_RANDOM_LETTER_KEYCODE',
     r'$_RANDOM_NUMBER_KEYCODE', r'$_RANDOM_SPECIAL_KEYCODE', r'$_RANDOM_CHAR_KEYCODE',
     r'$_RANDOM_UINT16', r'$_RANDOM_ASCII_LOWER_LETTER', r'$_RANDOM_ASCII_UPPER_LETTER',
@@ -511,8 +515,9 @@ class DuckyScriptValidator {
     r'$_RANDOM_ASCII_CHAR',
   };
   static const _unsignedHak5Variables = {
-    r'$_RANDOM_MIN', r'$_RANDOM_MAX', r'$_BUTTON_TIMEOUT', r'$_PAYLOAD_PARSE_SPEED',
-    _hostOsVariable, r'$_HOST_CONFIGURATION_REQUEST_COUNT', r'$_JITTER_MAX',
+    r'$_RANDOM_MIN', r'$_RANDOM_MAX', r'$_RANDOM_SEED', r'$_BUTTON_TIMEOUT',
+    r'$_PAYLOAD_PARSE_SPEED', _hostOsVariable,
+    r'$_HOST_CONFIGURATION_REQUEST_COUNT', r'$_JITTER_MAX',
     r'$_STORAGE_ACTIVITY_TIMEOUT',
   };
   static const writableHak5Variables = {
@@ -1407,7 +1412,9 @@ class DuckyScriptValidator {
         case 'EXFIL_DELAY':
         case 'ID':
         case 'BT_ID':
+        case 'BTID':
         case 'BLE_ID':
+        case 'BLEID':
         case 'SAVE_ATTACKMODE':
         case 'RESTORE_ATTACKMODE':
         case 'SAVE_HOST_KEYBOARD_LOCK_STATE':
@@ -1684,6 +1691,7 @@ class DuckyScriptValidator {
       case 'HOME':
       case 'END':
       case 'INSERT':
+      case 'INS':
       case 'CAPSLOCK':
       case 'NUMLOCK':
       case 'SCROLLLOCK':

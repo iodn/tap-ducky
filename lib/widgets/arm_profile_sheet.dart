@@ -6,9 +6,8 @@ import '../state/controllers/app_settings_controller.dart';
 import '../state/controllers/hid_status_controller.dart';
 
 enum GadgetProfileType {
-  keyboard('Keyboard', Icons.keyboard_outlined),
-  mouse('Mouse', Icons.mouse_outlined),
-  composite('Keyboard + mouse', Icons.devices_outlined);
+  bluetooth('Bluetooth', Icons.bluetooth),
+  usb('USB', Icons.usb);
 
   const GadgetProfileType(this.label, this.icon);
 
@@ -17,16 +16,19 @@ enum GadgetProfileType {
 
   static GadgetProfileType fromName(String? name) {
     return switch (name?.toLowerCase()) {
-      'keyboard' => keyboard,
-      'mouse' => mouse,
-      _ => composite,
+      'bluetooth' || 'bluetoothle' || 'ble' || 'ble_hid' => bluetooth,
+      // Legacy keyboard/mouse/composite preferences all arm the USB
+      // keyboard+mouse profile now.
+      _ => usb,
     };
   }
 }
 
 Future<void> toggleUsbSession(BuildContext context, WidgetRef ref) async {
   final status = ref.read(hidStatusControllerProvider);
-  if (!status.rootAvailable || !status.hidSupported || status.usbRestoring) {
+  if (!status.rootAvailable ||
+      (!status.hidSupported && !status.bleSupported) ||
+      status.usbRestoring) {
     return;
   }
   final controller = ref.read(hidStatusControllerProvider.notifier);
@@ -52,12 +54,10 @@ Future<void> toggleUsbSession(BuildContext context, WidgetRef ref) async {
       .setLastProfileType(selected.name);
   if (!context.mounted) return;
   switch (selected) {
-    case GadgetProfileType.keyboard:
-      await controller.activateKeyboard();
-    case GadgetProfileType.mouse:
-      await controller.activateMouse();
-    case GadgetProfileType.composite:
+    case GadgetProfileType.usb:
       await controller.activateComposite();
+    case GadgetProfileType.bluetooth:
+      await controller.activateBle();
   }
 }
 

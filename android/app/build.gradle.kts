@@ -80,6 +80,11 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            // Keep the development install separate from a release install
+            // (including one in a work profile) that uses a different key.
+            applicationIdSuffix = ".debug"
+        }
         getByName("release") {
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
