@@ -2,7 +2,7 @@
   <img src="assets/images/logo.png" width="140" alt="TapDucky logo">
 </p>
 
-<h1 align="center">TapDucky - Android USB HID Keystroke Injector</h1>
+<h1 align="center">TapDucky - Android USB and Bluetooth HID Keystroke Injector</h1>
 
 <p align="center">
   DuckyScript 1.0 and DuckyScript 3.0 payload runner for rooted Android, with USB HID and Bluetooth LE HID output.
@@ -66,7 +66,7 @@ The keystroke engine is implemented on-device in Kotlin and runs the same script
 | `FUNCTION`, `CALL`/`CALL_FUNCTION`, `RETURN` | - | ✅ | Arguments, local scope, `$?` result, call depth 64. |
 | `TRY` / `CATCH` / `END_TRY` | - | ✅ | Handles runtime failures, does not catch cancellation or parse errors. |
 | `DEFINE` text substitution | ✅ | ✅ | Expanded before parsing. |
-| `VAR`, expressions, `$?` | - | ✅ | Integers 0–65535, arithmetic, bitwise, comparison, logical operators. |
+| `VAR`, expressions, `$?` | - | ✅ | Integers 0-65535, arithmetic, bitwise, comparison, logical operators. |
 | System variables and `DETECT_OS()` | - | ✅ | `$_OS`, `$_HOST_OS`, random, lock, storage, LED, and exfil variables. |
 | Random generators | - | ✅ | `RANDOM_LOWERCASE_LETTER`, `RANDOM_UPPERCASE_LETTER`, `RANDOM_LETTER`, `RANDOM_NUMBER`, `RANDOM_SPECIAL`, `RANDOM_CHAR`. |
 | Host/lifecycle: `WAIT_FOR_*`, `SLEEP_UNTIL`, `SAVE/RESTORE_ATTACKMODE`, `HIDE/RESTORE/RESTART_PAYLOAD`, `RESET`, `STOP_PAYLOAD` | - | ✅ | USB-specific waits require the USB transport. |
@@ -112,10 +112,10 @@ An alias is not a separate feature: it is another spelling of the same named key
 | `NUMLOCK` | `NUM_LOCK` |
 | `SCROLLLOCK` | `SCROLL_LOCK` |
 | `MENU` | `APP` |
-| `F1`–`F24` | - |
-| `NUMPAD0`–`NUMPAD9` | `NUMPAD_0`–`NUMPAD_9`, `KP0`–`KP9` |
+| `F1`-`F24` | - |
+| `NUMPAD0`-`NUMPAD9` | `NUMPAD_0`-`NUMPAD_9`, `KP0`-`KP9` |
 | `NUMPAD_DIVIDE`, `NUMPAD_MULTIPLY`, `NUMPAD_MINUS`, `NUMPAD_PLUS`, `NUMPAD_ENTER`, `NUMPAD_PERIOD` | `KPSLASH`, `KPASTERISK`, `KPMINUS`, `KPPLUS`, `KPENTER`, `KPDOT` |
-| `A`–`Z`, `0`–`9` | Single characters map to their HID usages. |
+| `A`-`Z`, `0`-`9` | Single characters map to their HID usages. |
 
 | Modifier | Aliases | Right-hand variant |
 |---|---|---|
